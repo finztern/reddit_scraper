@@ -37,6 +37,8 @@ class Settings:
     urlcheck_flush: float = 1.0
     popular_weight: int = 3
     hot_max: int = 30                    # hot subs discovered from popular pages (0 = off)
+    pop_probe: float = 60.0              # popular dead -> one probe per N sec (0 = off)
+    pop_sleep_below: float = 0.25        # sleep when share of non-empty popular pages falls below this
     static_floor: float = 0.2            # share of sub requests reserved for configured SUBS
     adaptive: bool = False
     interval_min: float = 0.6
@@ -99,7 +101,7 @@ _NODE_KEYS = {  # attr -> type
     "node_popular_share": float, "node_fallback_direct": bool, "node_state_ttl": float, "node_max_per_min": int, "node_profiles": list,
     "max_items_per_sec": float, "max_pages_per_sec": float, "max_gb_per_day": float,
     "urlcheck_concurrency": int, "urlcheck_parallel": int, "urlcheck_retries": int, "target_rate": float, "buffer_seconds": float,
-    "spool_max_age": float, "hot_max": int, "static_floor": float,
+    "spool_max_age": float, "hot_max": int, "static_floor": float, "pop_probe": float, "pop_sleep_below": float,
 }
 
 

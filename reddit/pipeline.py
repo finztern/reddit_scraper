@@ -12,6 +12,8 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
         pop = TargetPicker.is_popular(url)
         m.inc("pop_req" if pop else "sub_req")
         m.inc("comments", n)
+        if pop and picker:
+            picker.pop_result(n)
         if not n:
             return 0
         if pop and picker:

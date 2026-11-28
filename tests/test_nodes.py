@@ -375,3 +375,25 @@ def test_picker_prefers_active_subs():
         assert counts["hot"] > counts["mid"] > counts["dead"]
     finally:
         sch.time.monotonic = orig
+
+
+def test_popular_sleep_and_probe():
+    import reddit.scheduler as sch
+    t = [1000.0]
+    orig = sch.time.monotonic
+    sch.time.monotonic = lambda: t[0]
+    try:
+        p = TargetPicker(["a", "b"], 3, hot_max=0, pop_probe=60.0)
+        for _ in range(12):
+            p.pop_result(0)
+        assert p.popular_asleep()
+        urls = []
+        for _ in range(130):                     # 130 s: ~2 probes, everything else goes to subs
+            t[0] += 1.0
+            urls.append(p.pick_share(0.9))
+        assert urls.count(POPULAR_URL) == 2
+        p.pop_result(80)                         # probe found comments: wake up
+        assert not p.popular_asleep()
+        assert [p.pick_share(1.0) for _ in range(3)] == [POPULAR_URL] * 3
+    finally:
+        sch.time.monotonic = orig

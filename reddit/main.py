@@ -83,7 +83,9 @@ async def amain() -> None:
     m.gauges["buf"] = sender.pending
     bucket = TokenBucket(s.max_items_per_sec) if s.max_items_per_sec > 0 else None
 
-    picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor)
+    picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor,
+                          s.pop_probe, s.pop_sleep_below)
+    m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
     m.gauges["hot"] = picker.hot_count
     tracker = YieldTracker(m, picker) if checker is not None else None
     if tracker:

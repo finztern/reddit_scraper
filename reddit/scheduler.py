@@ -22,6 +22,7 @@ PAGE_CAP = 100.0      # a page never holds more than 100 comments
 RATE_PRIOR = 1.0      # optimistic start rate (new/s) so every sub gets probed
 RATE_FLOOR = 0.01     # dead subs are still re-checked eventually
 SETTLE = 10.0        # sec after a poll before 'no fresh comments' is believed (url-check latency)
+POP_OK_MIN = 30      # a popular page with fewer comments counts as empty/thin
 HOT_DECAY = 0.97     # per popular page
 HOT_MIN = 3.0         # min decayed activity to count as hot
 _SUB_RE = re.compile(r"/r/([^/]+)/comments/")
@@ -34,7 +35,8 @@ def sub_url(sub: str) -> str:
 class TargetPicker:
     """Hands out request targets: popular + SUBS. Sub choice = least recently polled (round-robin by age)."""
 
-    def __init__(self, subs: list[str], popular_weight: int = 3, hot_max: int = 30, static_floor: float = 0.2) -> None:
+    def __init__(self, subs: list[str], popular_weight: int = 3, hot_max: int = 30, static_floor: float = 0.2,
+                 pop_probe: float = 60.0, pop_sleep_below: float = 0.25) -> None:
         self.static = list(subs)            # configured SUBS, never dropped
         self.subs = list(subs)              # candidates = static + hot (hot are discovered from popular pages)
         self.hot_max = max(0, hot_max)
@@ -42,6 +44,12 @@ class TargetPicker:
         self._act: dict[str, float] = {}    # decayed comment counts per sub seen on popular pages
         self._hot: list[str] = []
         self._sacc = 0.0
+        self.pop_probe = pop_probe          # while popular is dead: one probe request per this many seconds (0 = never sleep)
+        self.pop_sleep_below = pop_sleep_below
+        self._pop_ema = 1.0                 # share of recent popular pages that held comments
+        self._pop_n = 0
+        self._pop_asleep = False
+        self._probe_at = 0.0
         self._poll: dict[str, list] = {}    # sub -> [dt of the last poll interval, fresh credited, rate before this poll]
         self.weight = max(1, popular_weight)
         self._last: dict[str, float] = {s: 0.0 for s in self.subs}
@@ -69,6 +77,29 @@ class TargetPicker:
             for s in cand:
                 self._last.setdefault(s, 0.0)
             self.subs = cand
+
+    def pop_result(self, n: int) -> None:
+        """Popular page fetched with `n` comments: track health; sleep (probe-only) when it is mostly empty/thin."""
+        ok = n >= POP_OK_MIN
+        self._pop_n += 1
+        self._pop_ema = 0.8 * self._pop_ema + 0.2 * (1.0 if ok else 0.0)
+        if self._pop_asleep:
+            if ok:
+                self._pop_asleep, self._pop_ema, self._pop_n = False, 1.0, 0
+                log.info("popular: alive again (%d comments), resuming", n)
+        elif self.pop_probe > 0 and self._pop_n >= 8 and self._pop_ema < self.pop_sleep_below:
+            self._pop_asleep, self._probe_at = True, time.monotonic()
+            log.info("popular: mostly empty (ok=%.0f%%), probing once per %.0fs", self._pop_ema * 100, self.pop_probe)
+
+    def popular_asleep(self) -> bool:
+        return self._pop_asleep
+
+    def _probe_due(self) -> bool:
+        now = time.monotonic()
+        if now - self._probe_at >= self.pop_probe:
+            self._probe_at = now
+            return True
+        return False
 
     def hot_count(self) -> int:
         return len(self._hot)
@@ -124,6 +155,8 @@ class TargetPicker:
         """Direct mode: `popular_weight` popular requests per one sub request."""
         if not self.subs:
             return POPULAR_URL
+        if self._pop_asleep:
+            return POPULAR_URL if self._probe_due() else self._sub()
         self._n += 1
         return self._sub() if self._n % (self.weight + 1) == 0 else POPULAR_URL
 
@@ -131,6 +164,8 @@ class TargetPicker:
         """Nodes mode: fraction `share` of requests goes to popular (deterministic accumulator)."""
         if not self.subs:
             return POPULAR_URL
+        if self._pop_asleep:
+            return POPULAR_URL if self._probe_due() else self._sub()
         self._acc += max(0.0, min(1.0, share))
         if self._acc >= 1.0:
             self._acc -= 1.0
