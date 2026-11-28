@@ -85,6 +85,7 @@ async def amain() -> None:
 
     picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor,
                           s.pop_probe, s.pop_sleep_below)
+    m.gauges["top"] = picker.top_rates
     m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
     m.gauges["hot"] = picker.hot_count
     tracker = YieldTracker(m, picker) if checker is not None else None

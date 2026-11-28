@@ -101,6 +101,12 @@ class TargetPicker:
             return True
         return False
 
+    def top_rates(self, n: int = 3) -> str:
+        """Diagnostics: learned fresh-comments/s of the best subs and how many subs are worth polling (>=0.1/s)."""
+        r = sorted(self._rate.items(), key=lambda kv: kv[1], reverse=True)
+        act = sum(1 for _, v in r if v >= 0.1)
+        return f"{act}/{len(self.subs)}:" + ",".join(f"{k}:{v:.2f}" for k, v in r[:n])
+
     def hot_count(self) -> int:
         return len(self._hot)
 
