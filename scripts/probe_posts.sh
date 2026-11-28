@@ -3,10 +3,11 @@
 # (posts listings, threads, user pages, site-wide /comments). Raw HTML goes to data/samples/probe_*.html.
 # Usage: scripts/probe_posts.sh            # home IP, ~4 min
 #        VIA=node scripts/probe_posts.sh   # fastest alive hub node
+#        ONLY='m\. all|i\. all|thread|user' scripts/probe_posts.sh   # only matching rows
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p data/samples
-docker compose run --rm -T -e VIA="${VIA:-direct}" -e PACE="${PACE:-2}" -e GAP="${GAP:-5}" parser python - <<'PY'
+docker compose run --rm -T -e VIA="${VIA:-direct}" -e PACE="${PACE:-2}" -e GAP="${GAP:-5}" -e ONLY="${ONLY:-}" parser python - <<'PY'
 import asyncio, json, os, re, sys, time
 from datetime import datetime, timezone
 
@@ -16,11 +17,13 @@ from reddit.parser import parse
 
 VIA, PACE, GAP = os.environ["VIA"], float(os.environ["PACE"]), float(os.environ["GAP"])
 R = "https://www.reddit.com"
-ID = re.compile(r"\b(t[13])_([a-z0-9]{5,9})\b")
+ID = re.compile(r"\b(t[13])_([a-z0-9]{5,16})\b")
+PERM = re.compile(r"/comments/([a-z0-9]{5,9})/")
+ONLY = os.environ.get("ONLY", "")
 TS = re.compile(r'(?:datetime|created-timestamp|data-timestamp)="([^"]+)"')
 KINDS = {"old_link": 'data-type="link"', "old_cmt": 'data-type="comment"', "shr_post": "<shreddit-post",
          "shr_cmt": "<shreddit-comment", "article": "<article", "time": "<time"}
-SNIP = {"shr_post": re.compile(r"<shreddit-post\b[^>]{0,900}"), "shr_cmt": re.compile(r"<shreddit-comment\b[^>]{0,700}"),
+SNIP = {"shr_post": re.compile(r"<shreddit-post\b[^>]{0,900}"), "shr_cmt": re.compile(r"<shreddit-comment\s[^>]{0,900}"),
         "old_link": re.compile(r'<div class="[^"]*\bthing\b[^"]*"[^>]*data-type="link"[^>]{0,500}'),
         "article": re.compile(r"<article\b[^>]{0,500}")}
 
@@ -36,7 +39,8 @@ async def make():
 
 
 def ids_of(text, kind):
-    return {m.group(2) for m in ID.finditer(text) if m.group(1) == kind}
+    s = {m.group(2) for m in ID.finditer(text) if m.group(1) == kind}
+    return s | set(PERM.findall(text)) if kind == "t3" else s  # posts: also ids from permalinks
 
 
 def newest_age(text):
@@ -84,6 +88,8 @@ async def main():
     print(hdr)
     shown, snips = set(), []
     for label, url in cand:
+        if ONLY and not re.search(ONLY, label):
+            continue
         s, t = await get(url)
         slug = re.sub(r"\W+", "_", label).strip("_")
         open(f"/app/data/samples/probe_{slug}.html", "w", encoding="utf-8").write(t)
