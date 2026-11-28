@@ -160,6 +160,14 @@ def load() -> Settings:
     s.urlcheck_policy = e("URLCHECK_POLICY", s.urlcheck_policy)
     if e("SUBS"):
         s.subs = _split(e("SUBS"))
+    sf = Path(e("SUBS_FILE", "config/subs_extra.txt"))  # extra subs, one per line, merged (deduped, case-insensitive)
+    if sf.is_file():
+        have = {x.lower() for x in s.subs}
+        for ln in sf.read_text().splitlines():
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and ln.lower() not in have:
+                have.add(ln.lower())
+                s.subs.append(ln)
     s.req_interval = float(e("REQ_INTERVAL", s.req_interval))
     s.batch_min = int(e("BATCH_MIN", s.batch_min))
     s.batch_max = int(e("BATCH_MAX", s.batch_max))
