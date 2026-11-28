@@ -22,7 +22,7 @@ PAGE_CAP = 100.0      # a page never holds more than 100 comments
 RATE_PRIOR = 1.0      # optimistic start rate (new/s) so every sub gets probed
 RATE_FLOOR = 0.01     # dead subs are still re-checked eventually
 HOT_DECAY = 0.97     # per popular page
-HOT_MIN = 5.0         # min decayed activity to count as hot
+HOT_MIN = 3.0         # min decayed activity to count as hot
 _SUB_RE = re.compile(r"/r/([^/]+)/comments/")
 
 
@@ -60,8 +60,9 @@ class TargetPicker:
         if len(a) > 500:
             for k in [k for k, v in a.items() if v < 0.5]:
                 del a[k]
-        top = sorted(a, key=a.get, reverse=True)[:self.hot_max]
-        self._hot = [s for s in top if a[s] >= HOT_MIN and s not in self.static]
+        st = set(self.static)
+        ranked = sorted((k for k in a if k not in st and a[k] >= HOT_MIN), key=a.get, reverse=True)
+        self._hot = ranked[:self.hot_max]
         cand = self.static + self._hot
         if cand != self.subs:
             for s in cand:
