@@ -21,6 +21,7 @@ POPULAR_URL = "https://www.reddit.com/r/popular/comments/?limit=100"
 PAGE_CAP = 100.0      # a page never holds more than 100 comments
 RATE_PRIOR = 1.0      # optimistic start rate (new/s) so every sub gets probed
 RATE_FLOOR = 0.01     # dead subs are still re-checked eventually
+SETTLE = 10.0        # sec after a poll before 'no fresh comments' is believed (url-check latency)
 HOT_DECAY = 0.97     # per popular page
 HOT_MIN = 3.0         # min decayed activity to count as hot
 _SUB_RE = re.compile(r"/r/([^/]+)/comments/")
@@ -41,10 +42,10 @@ class TargetPicker:
         self._act: dict[str, float] = {}    # decayed comment counts per sub seen on popular pages
         self._hot: list[str] = []
         self._sacc = 0.0
+        self._poll: dict[str, list] = {}    # sub -> [dt of the last poll interval, fresh credited, rate before this poll]
         self.weight = max(1, popular_weight)
         self._last: dict[str, float] = {s: 0.0 for s in self.subs}
         self._rate: dict[str, float] = {}   # EMA of new comments/s per sub (unknown -> RATE_PRIOR)
-        self._dt: dict[str, float] = {}     # seconds between the last two polls of a sub
         self._n = 0
         self._acc = 0.0
 
@@ -84,7 +85,7 @@ class TargetPicker:
         now = time.monotonic()
         prev = self._last[best]
         self._last[best] = now
-        self._dt[best] = now - prev if prev > 0 else 0.0
+        self._poll[best] = [now - prev if prev > 0 else 0.0, 0.0, None]
         return sub_url(best)
 
     def _pick_best(self) -> str:
@@ -93,23 +94,31 @@ class TargetPicker:
         best, key = self.subs[0], (-1.0, -1.0)
         for s in self.subs:
             age = now - self._last[s]
+            rec = self._poll.get(s)
+            if rec and rec[1] == 0 and rec[0] > 1.0 and age > SETTLE:  # last poll gave nothing fresh: decay once
+                old = self._rate.get(s)
+                rec[1], rec[2] = -1.0, old if old is not None else -1.0
+                self._rate[s] = RATE_FLOOR if old is None else 0.7 * old + 0.3 * RATE_FLOOR
             k = (min(PAGE_CAP, self._rate.get(s, RATE_PRIOR) * age), age)
             if k > key:
                 best, key = s, k
         return self._take(best)
 
+    def note_sub(self, sub: str, fresh: int) -> None:
+        """Credit `fresh` comments (new to us AND unknown to Exorde) to a sub; rate = fresh / seconds since that sub's previous poll (EMA)."""
+        rec = self._poll.get(sub)
+        if not rec or rec[0] <= 1.0 or fresh <= 0:
+            return
+        rec[1] = max(rec[1], 0.0) + fresh
+        if rec[2] is None:
+            rec[2] = self._rate.get(sub, -1.0)
+        r = max(RATE_FLOOR, rec[1] / rec[0])
+        self._rate[sub] = r if rec[2] < 0 else 0.7 * rec[2] + 0.3 * r
+
     def note(self, url: str, new: int) -> None:
-        """Feed back the number of NEW comments a sub page yielded: updates that sub's new-comments/s estimate."""
         m = _SUB_RE.search(url)
-        if not m or m.group(1) not in self._last:
-            return
-        s = m.group(1)
-        dt = self._dt.pop(s, 0.0)
-        if dt <= 1.0:
-            return
-        r = max(RATE_FLOOR, new / dt)
-        old = self._rate.get(s)
-        self._rate[s] = r if old is None else 0.7 * old + 0.3 * r
+        if m:
+            self.note_sub(m.group(1), new)
 
     def pick(self) -> str:
         """Direct mode: `popular_weight` popular requests per one sub request."""

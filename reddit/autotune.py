@@ -30,6 +30,8 @@ class Window:
     sub_req: int = 0      # sub (static+hot) requests incl. empty pages
     sub_cmt: int = 0
     sub_dup: int = 0
+    pop_fresh: int = 0    # popular comments that passed url-check
+    sub_fresh: int = 0
 
     @property
     def new_s(self) -> float:
@@ -120,12 +122,12 @@ class AutoTuner:
 
     # ---- popular share ----
     def step_share(self, w: Window) -> float:
-        """Move the popular share towards whichever source yields more NEW comments per request
+        """Move the popular share towards whichever source yields more FRESH (url-check passed) comments per request
         (empty pages count as 0): empty/repeating popular -> more hot subs, healthy popular -> more popular."""
         if not self.enabled or w.pop_req < 3 or w.sub_req < 3:
             return self.share
-        pop = (w.pop_cmt - w.pop_dup) / w.pop_req
-        sub = (w.sub_cmt - w.sub_dup) / w.sub_req
+        pop = w.pop_fresh / w.pop_req
+        sub = w.sub_fresh / w.sub_req
         if pop > sub * 1.1:
             self.share = min(SHARE_MAX, self.share + 0.05)
         elif pop < sub * 0.9:

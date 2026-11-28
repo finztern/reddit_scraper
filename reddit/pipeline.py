@@ -5,7 +5,7 @@ from . import filters, mapper, parser
 from .scheduler import TargetPicker
 
 
-def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None, picker=None):
+def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None, picker=None, tracker=None):
     async def on_page(text: str, url: str = "") -> int:
         raws = parser.parse(text)
         n = len(raws)
@@ -43,11 +43,15 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
                 continue
             m.inc("unique")
             new += 1
+            if tracker:
+                tracker.tag(raw.fullname, url)
             await sender.submit(mapper.to_item(raw, content, collected, parent_mode))
         if demand:
             demand.note_new(new)
-        if picker:
+        if picker and not tracker:  # no url-check: pre-check count is the best estimate
             picker.note(url, new)
+        if not tracker:
+            m.inc("pop_fresh" if pop else "sub_fresh", new)
         sat = n >= 90 and dups == 0
         if sat:
             m.inc("pages_sat")

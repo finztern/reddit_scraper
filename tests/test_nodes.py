@@ -206,11 +206,24 @@ def test_autotune_down_up_revert_and_persist(tmp_path):
 
 def test_autotune_share():
     a = AutoTuner(5, 1.5, 15, 0.5)
-    sub_ok = dict(sub_req=10, sub_cmt=1000, sub_dup=500)           # 50 new/req
-    assert a.step_share(Window(pop_req=10, pop_cmt=500, pop_dup=300, **sub_ok)) == pytest.approx(0.45)  # popular 20 < 50
-    assert a.step_share(Window(pop_req=10, pop_cmt=1000, pop_dup=100, **sub_ok)) == pytest.approx(0.5)  # popular 90 > 50
-    assert a.step_share(Window(pop_req=10, pop_cmt=600, pop_dup=100, **sub_ok)) == pytest.approx(0.5)   # ~equal: hold
-    assert a.step_share(Window(pop_req=1, sub_req=10)) == pytest.approx(0.5)                             # too few samples
+    sub_ok = dict(sub_req=10, sub_fresh=500)                       # 50 fresh/req
+    assert a.step_share(Window(pop_req=10, pop_fresh=20, **sub_ok)) == pytest.approx(0.45)   # popular 2 < 50
+    assert a.step_share(Window(pop_req=10, pop_fresh=900, **sub_ok)) == pytest.approx(0.5)   # popular 90 > 50
+    assert a.step_share(Window(pop_req=10, pop_fresh=520, **sub_ok)) == pytest.approx(0.5)   # ~equal: hold
+    assert a.step_share(Window(pop_req=1, sub_req=10)) == pytest.approx(0.5)                  # too few samples
+
+
+def test_yield_tracker_credits_fresh_only():
+    from reddit.yield_stats import YieldTracker
+    m = Metrics()
+    p = TargetPicker(["a", "b"], 3)
+    got = []
+    p.note_sub = lambda s, k: got.append((s, k))
+    yt = YieldTracker(m, p)
+    yt.tag("t1_1", POPULAR_URL); yt.tag("t1_2", "https://www.reddit.com/r/a/comments/?limit=100")
+    yt.tag("t1_3", "https://www.reddit.com/r/a/comments/?limit=100")
+    yt.checked([{"external_id": f"t1_{i}"} for i in (1, 2, 3)], {"t1_1", "t1_2"})
+    assert m.c["pop_fresh"] == 1 and m.c["sub_fresh"] == 1 and got == [("a", 1)]
 
 
 def test_hot_subs_from_popular():

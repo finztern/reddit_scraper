@@ -402,7 +402,7 @@ class NodePool:
 
     async def _tune_loop(self) -> None:
         keys = ("np_pages", "np_429", "np_403w", "np_empty", "unique", "pop_pages", "pop_cmt", "pop_dup", "pop_sat",
-                "pop_req", "sub_req", "sub_cmt", "sub_dup")
+                "pop_req", "sub_req", "sub_cmt", "sub_dup", "pop_fresh", "sub_fresh")
         snap = {k: self.m.c[k] for k in keys}
         t_prev = time.monotonic()
         while not self.stop.is_set():
@@ -415,7 +415,8 @@ class NodePool:
             w = Window(dur=now - t_prev, pages=d["np_pages"], c429=d["np_429"], warm403=d["np_403w"],
                        empty=d["np_empty"], new=d["unique"], pop_pages=d["pop_pages"], pop_cmt=d["pop_cmt"],
                        pop_dup=d["pop_dup"], pop_sat=d["pop_sat"],
-                       pop_req=d["pop_req"], sub_req=d["sub_req"], sub_cmt=d["sub_cmt"], sub_dup=d["sub_dup"])
+                       pop_req=d["pop_req"], sub_req=d["sub_req"], sub_cmt=d["sub_cmt"], sub_dup=d["sub_dup"],
+                       pop_fresh=d["pop_fresh"], sub_fresh=d["sub_fresh"])
             snap, t_prev = cur, now
             self.tuner.probe = not (self.demand and self.demand.enabled())  # rate-limited: do not probe faster
             act = self.tuner.step(w)

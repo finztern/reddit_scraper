@@ -23,6 +23,7 @@ class Sender:
         self.rate_fn = rate_fn or (lambda: 0.0)  # unique items/s to the collector; <=0 = unlimited
         self._tick = 0.5
         self._unchecked = 0
+        self.on_checked = None  # callback(items, fresh_ids) after url-check
         self.keep = 0.8  # EMA: share of items that survive url-check
         self.seen = seen
         self.m = metrics
@@ -120,6 +121,8 @@ class Sender:
             self.keep = 0.9 * self.keep + 0.1 * max(0.05, len(fresh) / len(items))
             fresh_ids = {i["external_id"] for i in fresh}
             known = [i for i in items if i["external_id"] not in fresh_ids]
+            if self.on_checked:
+                self.on_checked(items, fresh_ids)
             self.m.inc("uc_known", len(known))
             for i in known:
                 self.seen.confirm(i["external_id"])

@@ -21,6 +21,7 @@ from .scheduler import Scheduler, TargetPicker
 from .seen_cache import SeenCache
 from .sender import Sender
 from .url_check import UrlChecker
+from .yield_stats import YieldTracker
 from .vpn import VpnManager
 from .vpn_external import ExternalVpn
 from .vpn_pipeline import PipelineVpn
@@ -84,7 +85,10 @@ async def amain() -> None:
 
     picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor)
     m.gauges["hot"] = picker.hot_count
-    on_page = make_on_page(s, m, seen, sender, mode, bucket, demand, picker)
+    tracker = YieldTracker(m, picker) if checker is not None else None
+    if tracker:
+        sender.on_checked = tracker.checked
+    on_page = make_on_page(s, m, seen, sender, mode, bucket, demand, picker, tracker)
 
     http = HttpClient(s.connect_timeout, s.read_timeout)
     scheds: list[Scheduler] = []
