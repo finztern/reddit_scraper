@@ -20,6 +20,8 @@ store_concurrency: 4
 urlcheck_url: "https://url-check.exorde.network/v1/check"
 urlcheck_batch: 100
 urlcheck_flush: 1.0
+hot_max: 30            # hot subs auto-discovered from popular (0 = off)
+static_floor: 0.2       # share of sub requests forced onto configured subs
 popular_weight: 3        # popular requests per one SUBS request
 adaptive: false
 interval_min: 0.6

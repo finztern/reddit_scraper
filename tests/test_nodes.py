@@ -206,9 +206,22 @@ def test_autotune_down_up_revert_and_persist(tmp_path):
 
 def test_autotune_share():
     a = AutoTuner(5, 1.5, 15, 0.5)
-    assert a.step_share(Window(pop_pages=10, pop_cmt=1000, pop_dup=700, pop_sat=0)) == pytest.approx(0.45)
-    assert a.step_share(Window(pop_pages=10, pop_cmt=1000, pop_dup=700, pop_sat=4)) == pytest.approx(0.45)  # saturated: hold
-    assert a.step_share(Window(pop_pages=10, pop_cmt=1000, pop_dup=100, pop_sat=6)) == pytest.approx(0.5)
+    sub_ok = dict(sub_req=10, sub_cmt=1000, sub_dup=500)           # 50 new/req
+    assert a.step_share(Window(pop_req=10, pop_cmt=500, pop_dup=300, **sub_ok)) == pytest.approx(0.45)  # popular 20 < 50
+    assert a.step_share(Window(pop_req=10, pop_cmt=1000, pop_dup=100, **sub_ok)) == pytest.approx(0.5)  # popular 90 > 50
+    assert a.step_share(Window(pop_req=10, pop_cmt=600, pop_dup=100, **sub_ok)) == pytest.approx(0.5)   # ~equal: hold
+    assert a.step_share(Window(pop_req=1, sub_req=10)) == pytest.approx(0.5)                             # too few samples
+
+
+def test_hot_subs_from_popular():
+    p = TargetPicker(["a", "b"], 3, hot_max=5, static_floor=0.25)
+    for _ in range(20):
+        p.observe(["x"] * 8 + ["y"] * 3 + ["a"] * 4 + ["z"])
+    assert "x" in p._hot and "a" not in p._hot and p.hot_count() >= 1   # static subs are not duplicated as hot
+    seen = [p.pick_share(0.0).split("/r/")[1].split("/")[0] for _ in range(40)]
+    assert "x" in seen and ("a" in seen or "b" in seen)                  # hot polled, static not starved
+    assert TargetPicker(["a"], 3, hot_max=0).hot_count() == 0
+
 
 
 def test_nodes_mode_requires_sub_url():

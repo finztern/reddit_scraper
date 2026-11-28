@@ -21,6 +21,8 @@ POPULAR_URL = "https://www.reddit.com/r/popular/comments/?limit=100"
 PAGE_CAP = 100.0      # a page never holds more than 100 comments
 RATE_PRIOR = 1.0      # optimistic start rate (new/s) so every sub gets probed
 RATE_FLOOR = 0.01     # dead subs are still re-checked eventually
+HOT_DECAY = 0.97     # per popular page
+HOT_MIN = 5.0         # min decayed activity to count as hot
 _SUB_RE = re.compile(r"/r/([^/]+)/comments/")
 
 
@@ -31,8 +33,14 @@ def sub_url(sub: str) -> str:
 class TargetPicker:
     """Hands out request targets: popular + SUBS. Sub choice = least recently polled (round-robin by age)."""
 
-    def __init__(self, subs: list[str], popular_weight: int = 3) -> None:
-        self.subs = list(subs)
+    def __init__(self, subs: list[str], popular_weight: int = 3, hot_max: int = 30, static_floor: float = 0.2) -> None:
+        self.static = list(subs)            # configured SUBS, never dropped
+        self.subs = list(subs)              # candidates = static + hot (hot are discovered from popular pages)
+        self.hot_max = max(0, hot_max)
+        self.floor = min(1.0, max(0.0, static_floor))  # share of sub requests forced onto the longest-unpolled static sub
+        self._act: dict[str, float] = {}    # decayed comment counts per sub seen on popular pages
+        self._hot: list[str] = []
+        self._sacc = 0.0
         self.weight = max(1, popular_weight)
         self._last: dict[str, float] = {s: 0.0 for s in self.subs}
         self._rate: dict[str, float] = {}   # EMA of new comments/s per sub (unknown -> RATE_PRIOR)
@@ -40,7 +48,45 @@ class TargetPicker:
         self._n = 0
         self._acc = 0.0
 
+    def observe(self, subs: list[str]) -> None:
+        """Popular page parsed: count comments per sub (decayed) and refresh the hot list (top subs by activity)."""
+        if not self.hot_max or not subs:
+            return
+        a = self._act
+        for k in a:
+            a[k] *= HOT_DECAY
+        for s in subs:
+            a[s] = a.get(s, 0.0) + 1.0
+        if len(a) > 500:
+            for k in [k for k, v in a.items() if v < 0.5]:
+                del a[k]
+        top = sorted(a, key=a.get, reverse=True)[:self.hot_max]
+        self._hot = [s for s in top if a[s] >= HOT_MIN and s not in self.static]
+        cand = self.static + self._hot
+        if cand != self.subs:
+            for s in cand:
+                self._last.setdefault(s, 0.0)
+            self.subs = cand
+
+    def hot_count(self) -> int:
+        return len(self._hot)
+
     def _sub(self) -> str:
+        if self.static and self._hot:  # floor: separate configured subs are never starved by hot ones
+            self._sacc += self.floor
+            if self._sacc >= 1.0:
+                self._sacc -= 1.0
+                return self._take(min(self.static, key=lambda x: self._last[x]))
+        return self._pick_best()
+
+    def _take(self, best: str) -> str:
+        now = time.monotonic()
+        prev = self._last[best]
+        self._last[best] = now
+        self._dt[best] = now - prev if prev > 0 else 0.0
+        return sub_url(best)
+
+    def _pick_best(self) -> str:
         """Pick the sub with the highest expected yield: min(100, rate * age); ties -> longest unpolled."""
         now = time.monotonic()
         best, key = self.subs[0], (-1.0, -1.0)
@@ -49,10 +95,7 @@ class TargetPicker:
             k = (min(PAGE_CAP, self._rate.get(s, RATE_PRIOR) * age), age)
             if k > key:
                 best, key = s, k
-        prev = self._last[best]
-        self._last[best] = now
-        self._dt[best] = now - prev if prev > 0 else 0.0
-        return sub_url(best)
+        return self._take(best)
 
     def note(self, url: str, new: int) -> None:
         """Feed back the number of NEW comments a sub page yielded: updates that sub's new-comments/s estimate."""

@@ -82,7 +82,8 @@ async def amain() -> None:
     m.gauges["buf"] = sender.pending
     bucket = TokenBucket(s.max_items_per_sec) if s.max_items_per_sec > 0 else None
 
-    picker = TargetPicker(s.subs, s.popular_weight)
+    picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor)
+    m.gauges["hot"] = picker.hot_count
     on_page = make_on_page(s, m, seen, sender, mode, bucket, demand, picker)
 
     http = HttpClient(s.connect_timeout, s.read_timeout)

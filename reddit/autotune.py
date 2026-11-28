@@ -11,6 +11,8 @@ from typing import Callable
 
 log = logging.getLogger("autotune")
 
+SHARE_MIN, SHARE_MAX = 0.1, 0.7
+
 
 @dataclass
 class Window:
@@ -24,6 +26,10 @@ class Window:
     pop_cmt: int = 0
     pop_dup: int = 0
     pop_sat: int = 0      # popular pages where every comment was new
+    pop_req: int = 0      # popular requests incl. empty pages
+    sub_req: int = 0      # sub (static+hot) requests incl. empty pages
+    sub_cmt: int = 0
+    sub_dup: int = 0
 
     @property
     def new_s(self) -> float:
@@ -48,7 +54,7 @@ class AutoTuner:
         self.imin, self.imax = imin, imax
         self.interval = min(max(interval, imin), imax)
         self.base = self.interval  # recover towards this after a back-off
-        self.share = min(max(share, 0.2), 0.7) if enabled else share
+        self.share = min(max(share, SHARE_MIN), SHARE_MAX) if enabled else share
         self.fixed_until = 0.0
         self.probe = True  # False when output is demand-limited (target_rate): no hill-climb downwards
         self._pending: _Pending | None = None
@@ -64,7 +70,7 @@ class AutoTuner:
         try:
             d = json.loads(self._path.read_text())
             self.interval = min(max(float(d.get("interval", self.interval)), self.imin), self.imax)
-            self.share = min(max(float(d.get("popular_share", self.share)), 0.2), 0.7)
+            self.share = min(max(float(d.get("popular_share", self.share)), SHARE_MIN), SHARE_MAX)
             self.fixed_until = float(d.get("fixed_until", 0.0))
         except Exception:  # noqa: BLE001
             log.warning("nodepool.json unreadable, using defaults")
@@ -114,12 +120,14 @@ class AutoTuner:
 
     # ---- popular share ----
     def step_share(self, w: Window) -> float:
-        if not self.enabled or w.pop_cmt < 200 or w.pop_pages < 3:
+        """Move the popular share towards whichever source yields more NEW comments per request
+        (empty pages count as 0): empty/repeating popular -> more hot subs, healthy popular -> more popular."""
+        if not self.enabled or w.pop_req < 3 or w.sub_req < 3:
             return self.share
-        rep = w.pop_dup / w.pop_cmt
-        sat = w.pop_sat / w.pop_pages
-        if rep > 0.6 and sat < 0.3:        # everyone reads the same feed: spread nodes over SUBS
-            self.share = max(0.2, self.share - 0.05)
-        elif sat >= 0.5 or rep < 0.4:      # feed not keeping up / few repeats: more popular
-            self.share = min(0.7, self.share + 0.05)
+        pop = (w.pop_cmt - w.pop_dup) / w.pop_req
+        sub = (w.sub_cmt - w.sub_dup) / w.sub_req
+        if pop > sub * 1.1:
+            self.share = min(SHARE_MAX, self.share + 0.05)
+        elif pop < sub * 0.9:
+            self.share = max(SHARE_MIN, self.share - 0.05)
         return self.share

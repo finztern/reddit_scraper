@@ -9,9 +9,13 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
     async def on_page(text: str, url: str = "") -> int:
         raws = parser.parse(text)
         n = len(raws)
+        pop = TargetPicker.is_popular(url)
+        m.inc("pop_req" if pop else "sub_req")
         m.inc("comments", n)
         if not n:
             return 0
+        if pop and picker:
+            picker.observe([r.subreddit for r in raws])
         m.inc("pages_cmt")
         collected = mapper.utc_now_str()
         dups = new = 0
@@ -47,7 +51,10 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
         sat = n >= 90 and dups == 0
         if sat:
             m.inc("pages_sat")
-        if TargetPicker.is_popular(url):
+        if not pop:
+            m.inc("sub_cmt", n)
+            m.inc("sub_dup", dups)
+        if pop:
             m.inc("pop_pages")
             m.inc("pop_cmt", n)
             m.inc("pop_dup", dups)
