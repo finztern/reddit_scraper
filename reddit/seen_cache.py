@@ -1,6 +1,8 @@
 """SeenCache: claim/confirm/release with TTL + LRU (TZ section 5)."""
 from __future__ import annotations
 
+import json
+import os
 import time
 from collections import OrderedDict
 
@@ -43,3 +45,29 @@ class SeenCache:
         cur = self._d.get(key)
         if cur is not None and not cur[1]:
             del self._d[key]
+
+    # ---- persistence (confirmed keys only, wall-clock expiry) ----
+    def snapshot(self) -> list[list]:
+        wall, mono = time.time(), time.monotonic()
+        return [[k, round(wall + (exp - mono), 1)] for k, (exp, ok) in list(self._d.items()) if ok and exp > mono]
+
+    @staticmethod
+    def write(path: str, snap: list[list]) -> None:
+        tmp = f"{path}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(snap, f, separators=(",", ":"))
+        os.replace(tmp, path)
+
+    def load(self, path: str) -> int:
+        try:
+            with open(path) as f:
+                snap = json.load(f)
+        except (OSError, ValueError):
+            return 0
+        wall, mono, n = time.time(), time.monotonic(), 0
+        for k, exp in snap[-self._max:]:
+            rem = exp - wall
+            if rem > 0:
+                self._d[k] = (mono + rem, True)
+                n += 1
+        return n

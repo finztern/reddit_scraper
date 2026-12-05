@@ -1,18 +1,22 @@
 """Priority subs (hot-reloaded file) -> multireddit chunks, plus cursor pagination helpers."""
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 import re
 import time
 from pathlib import Path
 
 log = logging.getLogger("chunks")
 
-PAGE_CAP = 100.0   # comments per page
-RATE_PRIOR = 1.0   # optimistic start rate (fresh/s) so every chunk gets probed once
-RATE_FLOOR = 0.01  # dead chunks are still re-checked eventually
-SETTLE = 10.0      # sec after a poll before "nothing fresh" is believed (url-check latency)
+PAGE_CAP = 100.0      # comments per page
+SUB_PRIOR = 0.02      # fresh/s assumed for a sub nobody measured yet (explore)
+RATE_FLOOR = 0.0005   # dead subs are still re-checked eventually
+HOT_MIN = 0.01        # fresh/s (~36/h): at or above this a sub goes to the small "hot" chunks
+SETTLE = 10.0         # sec after a poll before per-sub fresh counts are final (url-check latency)
+RELAYOUT_EVERY = 600.0  # chunks are rebuilt from learned sub rates this often
 
 _SUB = re.compile(r"^[A-Za-z0-9_]{2,21}$")
 _LAST_T1 = re.compile(r'data-fullname="(t1_[a-z0-9]+)"')
@@ -39,21 +43,38 @@ def parse_subs(text: str) -> list[str]:
     return list(seen.values())
 
 
-class ChunkPlan:
-    """Splits the priority list into balanced chunks of <= rt.chunk_size subs; the next chunk is the one with the
-    highest expected yield = min(cap, learned fresh/s * seconds since its last poll), cap = 100 * pages_per_chunk."""
+def _split(lst: list[str], size: int) -> list[list[str]]:
+    n = len(lst)
+    k = math.ceil(n / max(1, size)) if n else 0
+    per = math.ceil(n / k) if k else 0
+    return [lst[i * per:(i + 1) * per] for i in range(k)]
 
-    def __init__(self, path: str | Path, rt, now=time.monotonic) -> None:
+
+class ChunkPlan:
+    """Priority list -> multireddit chunks, built from LEARNED per-sub activity.
+
+    Rate of a sub = EMA of fresh comments/s (new to us and unknown to Exorde) between its polls. Subs with
+    rate >= HOT_MIN go to small chunks (rt.hot_chunk_size, polled often), the rest to big ones (rt.chunk_size).
+    Next chunk = max of min(cap, sum(sub rate * seconds since that sub was polled)), cap = 100 * pages_per_chunk.
+    """
+
+    def __init__(self, path: str | Path, rt, now=time.monotonic, state_path: str | Path | None = None) -> None:
         self.path, self.rt, self._now = Path(path), rt, now
+        self.state_path = Path(state_path) if state_path else None
         self.subs: list[str] = []
+        self._ver = 0
         self._mtime = -1
         self._chk = -1e9
+        self._t0 = now()
         self._layout_key: tuple | None = None
         self._chunks: list[list[str]] = []
+        self._hot = 0
+        self.rate: dict[str, float] = {}
         self._last: dict[str, float] = {}
-        self._rate: dict[str, float] = {}
-        self._poll: dict[str, list] = {}   # key -> [dt since previous poll, fresh credited, rate before this poll]
+        self._pend: dict[str, dict] = {}   # chunk key -> poll record awaiting settle
+        self.load_state()
 
+    # ---- file ----
     def _reload(self) -> None:
         t = self._now()
         if t - self._chk < 2.0:
@@ -64,7 +85,8 @@ class ChunkPlan:
         except OSError:
             if self.subs:
                 log.warning("priority subs file gone: chunk mode off")
-            self.subs, self._mtime = [], -1
+                self.subs, self._ver = [], self._ver + 1
+            self._mtime = -1
             return
         if mt == self._mtime:
             return
@@ -74,20 +96,46 @@ class ChunkPlan:
         except OSError:
             return
         if subs != self.subs:
-            self.subs = subs
+            self.subs, self._ver = subs, self._ver + 1
             log.info("priority subs: %d loaded", len(subs))
 
+    # ---- state ----
+    def load_state(self) -> None:
+        if not self.state_path or not self.state_path.is_file():
+            return
+        try:
+            d = json.loads(self.state_path.read_text())
+            self.rate = {str(k): float(v) for k, v in d.get("rates", {}).items()}
+            log.info("chunk state: %d sub rates restored", len(self.rate))
+        except Exception:  # noqa: BLE001
+            log.warning("chunk state unreadable, ignoring")
+
+    def save_state(self) -> None:
+        if not self.state_path:
+            return
+        keep = {k: round(v, 5) for k, v in self.rate.items() if k in set(self.subs)} if self.subs else {}
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"v": 1, "rates": keep}))
+        os.replace(tmp, self.state_path)
+
+    # ---- layout ----
+    def relayout(self) -> None:
+        self._layout_key = None
+
     def _layout(self) -> None:
-        size = max(1, int(self.rt.chunk_size))
-        key = (tuple(self.subs), size)
+        size, hsize = max(1, int(self.rt.chunk_size)), max(1, int(getattr(self.rt, "hot_chunk_size", 25)))
+        epoch = int((self._now() - self._t0) // RELAYOUT_EVERY)
+        key = (self._ver, size, hsize, epoch)
         if key == self._layout_key:
             return
         self._layout_key = key
-        n = len(self.subs)
-        k = math.ceil(n / size) if n else 0
-        per = math.ceil(n / k) if k else 0
-        self._chunks = [self.subs[i * per:(i + 1) * per] for i in range(k)]
-        self._last, self._rate, self._poll = {}, {}, {}   # new layout: relearn
+        hot = sorted((s for s in self.subs if self.rate.get(s, 0.0) >= HOT_MIN), key=lambda s: -self.rate[s])
+        hs = set(hot)
+        rest = [s for s in self.subs if s not in hs]
+        hc, cc = _split(hot, hsize), _split(rest, size)
+        self._chunks, self._hot = hc + cc, len(hot)
+        if hot:
+            log.info("chunks: %d hot subs in %d small chunks, %d in %d big", len(hot), len(hc), len(rest), len(cc))
 
     def active(self) -> bool:
         self._reload()
@@ -101,44 +149,56 @@ class ChunkPlan:
     def key_of(part: list[str]) -> str:
         return "+".join(part)
 
-    def owns(self, key: str) -> bool:
-        return key in self._poll
+    # ---- selection ----
+    def _settle(self, now: float, force_key: str | None = None) -> None:
+        for k in [k for k, r in self._pend.items() if k == force_key or now - r["t"] > SETTLE]:
+            r = self._pend.pop(k)
+            for s in r["subs"]:
+                dt = r["t"] - r["prev"][s]
+                if dt <= 1.0:   # first poll of this sub = backlog, not a rate
+                    continue
+                v = max(RATE_FLOOR, r["fresh"].get(s, 0) / dt)
+                old = self.rate.get(s)
+                self.rate[s] = v if old is None else 0.7 * old + 0.3 * v
 
     def next_url(self) -> str:
         self._reload()
         self._layout()
         now = self._now()
+        self._settle(now)
         cap = PAGE_CAP * max(1, int(getattr(self.rt, "pages_per_chunk", 1)))
+        rate, last, t0 = self.rate, self._last, self._t0
         best, bkey = self._chunks[0], (-1.0, -1.0)
         for part in self._chunks:
-            k = self.key_of(part)
-            age = now - self._last.get(k, 0.0)
-            rec = self._poll.get(k)
-            if rec and rec[1] == 0 and rec[0] > 1.0 and age > SETTLE:   # last poll gave nothing fresh: decay once
-                old = self._rate.get(k)
-                rec[1], rec[2] = -1.0, old if old is not None else -1.0
-                self._rate[k] = RATE_FLOOR if old is None else 0.7 * old + 0.3 * RATE_FLOOR
-            score = (min(cap, self._rate.get(k, RATE_PRIOR) * age), age)
-            if score > bkey:
-                best, bkey = part, score
+            tot, oldest = 0.0, 0.0
+            for s in part:
+                age = now - last.get(s, t0)
+                tot += rate.get(s, SUB_PRIOR) * age
+                if age > oldest:
+                    oldest = age
+            sc = (min(cap, tot), oldest)
+            if sc > bkey:
+                best, bkey = part, sc
         k = self.key_of(best)
-        prev = self._last.get(k, 0.0)
-        self._last[k] = now
-        self._poll[k] = [now - prev if prev > 0 else 0.0, 0.0, None]
+        if k in self._pend:
+            self._settle(now, force_key=k)
+        self._pend[k] = {"t": now, "subs": best, "fresh": {}, "prev": {s: last.get(s, t0) for s in best}}
+        for s in best:
+            last[s] = now
         return f"https://www.reddit.com/r/{k}/comments/?limit=100"
 
-    def note(self, key: str, fresh: int) -> None:
-        """Credit `fresh` comments (new to us AND unknown to Exorde) to a chunk (EMA of fresh/s between its polls)."""
-        rec = self._poll.get(key)
-        if not rec or rec[0] <= 1.0 or fresh <= 0:
+    def note(self, key: str, by_sub: dict[str, int]) -> None:
+        """Credit fresh comments (per sub) of a chunk poll; counts are folded into rates after SETTLE."""
+        r = self._pend.get(key)
+        if r is None:
             return
-        rec[1] = max(rec[1], 0.0) + fresh
-        if rec[2] is None:
-            rec[2] = self._rate.get(key, -1.0)
-        r = max(RATE_FLOOR, rec[1] / rec[0])
-        self._rate[key] = r if rec[2] < 0 else 0.7 * rec[2] + 0.3 * r
+        f = r["fresh"]
+        for s, n in by_sub.items():
+            f[s] = f.get(s, 0) + n
+
+    def owns(self, key: str) -> bool:
+        return key in self._pend
 
     def top_rates(self, n: int = 3) -> str:
-        r = sorted(self._rate.items(), key=lambda kv: kv[1], reverse=True)
-        act = sum(1 for _, v in r if v >= 0.1)
-        return f"{act}/{len(self._chunks)}:" + ",".join(f"{k.split('+')[0]}+{k.count('+')}:{v:.2f}" for k, v in r[:n])
+        best = sorted(self.rate.items(), key=lambda kv: kv[1], reverse=True)[:n]
+        return f"{self._hot}hot/{len(self.rate)}known:" + ",".join(f"{k}:{v:.2f}" for k, v in best)

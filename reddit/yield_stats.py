@@ -9,11 +9,15 @@ class YieldTracker:
 
     def __init__(self, m, picker: TargetPicker) -> None:
         self.m, self.picker = m, picker
-        self._src: dict[str, str] = {}   # external_id -> "" (popular) | sub name
+        self._src: dict[str, str] = {}   # external_id -> "" (popular) | sub name | chunk key
+        self._sub: dict[str, str] = {}   # external_id -> its own subreddit
 
-    def tag(self, external_id: str, url: str) -> None:
+    def tag(self, external_id: str, url: str, sub: str = "") -> None:
         if len(self._src) > self.CAP:
             self._src.clear()
+            self._sub.clear()
+        if sub:
+            self._sub[external_id] = sub
         if TargetPicker.is_popular(url):
             self._src[external_id] = ""
         else:
@@ -23,8 +27,10 @@ class YieldTracker:
 
     def checked(self, items: list[dict], fresh_ids: set[str]) -> None:
         per: dict[str, int] = {}
+        bysub: dict[str, dict[str, int]] = {}
         for i in items:
             src = self._src.pop(i["external_id"], None)
+            sub = self._sub.pop(i["external_id"], "")
             if src is None or i["external_id"] not in fresh_ids:
                 continue
             if src == "":
@@ -32,5 +38,10 @@ class YieldTracker:
             else:
                 self.m.inc("sub_fresh")
                 per[src] = per.get(src, 0) + 1
+                if sub:
+                    d = bysub.setdefault(src, {})
+                    d[sub] = d.get(sub, 0) + 1
         for s, k in per.items():
             self.picker.note_sub(s, k)
+        for s, d in bysub.items():
+            self.picker.note_chunk(s, d)

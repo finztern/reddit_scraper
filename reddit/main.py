@@ -51,6 +51,8 @@ async def amain() -> None:
 
     m = Metrics()
     seen = SeenCache(s.seen_max)
+    seen_path = str(data / "seen.json")
+    log.info("seen cache: %d ids restored", seen.load(seen_path))
     vpn: VpnManager | ExternalVpn | PipelineVpn | None = None
     vpn_src = s.vpn_sub_url or s.vpn_nodes_file
     if s.vpn_mode == "pipeline":
@@ -88,7 +90,8 @@ async def amain() -> None:
     picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor,
                           s.pop_probe, s.pop_sleep_below)
     picker.rt = rt
-    picker.chunks = ChunkPlan(os.environ.get("SUBS_PRIORITY_FILE") or Path(config.CONFIG_PATH).parent / "subs_priority.txt", rt)
+    picker.chunks = ChunkPlan(os.environ.get("SUBS_PRIORITY_FILE") or Path(config.CONFIG_PATH).parent / "subs_priority.txt", rt,
+                             state_path=data / "chunk_state.json")
     m.gauges["chunks"] = lambda: f"{len(picker.chunks.subs)}/{picker.chunks.chunk_count()}"
     m.gauges["top"] = picker.top_rates
     m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
@@ -160,7 +163,23 @@ async def amain() -> None:
             log.info(m.line())
             await asyncio.sleep(s.metrics_interval)
 
-    tasks = [asyncio.create_task(ticker()), asyncio.create_task(rt.watch())]
+    async def persist() -> None:  # learned rates + seen ids survive restarts
+        while True:
+            await asyncio.sleep(180)
+            await save_state(threaded=True)
+
+    async def save_state(threaded: bool = False) -> None:
+        try:
+            snap = seen.snapshot()
+            if threaded:
+                await asyncio.to_thread(SeenCache.write, seen_path, snap)
+            else:
+                SeenCache.write(seen_path, snap)
+            picker.chunks.save_state()
+        except Exception as e:  # noqa: BLE001
+            m.warn("persist", f"state save failed: {type(e).__name__}", 300)
+
+    tasks = [asyncio.create_task(ticker()), asyncio.create_task(rt.watch()), asyncio.create_task(persist())]
     if s.dash_port > 0:
         sampler = Sampler(m)
         tasks += [asyncio.create_task(sampler.run()), asyncio.create_task(serve_dashboard(sampler, s.dash_host, s.dash_port))]
@@ -184,6 +203,7 @@ async def amain() -> None:
         await sender.close()
         await checker.close()
         await http.close()
+        await save_state()
         if vpn:
             await vpn.stop()
         if plist:

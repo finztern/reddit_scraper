@@ -88,12 +88,51 @@ def test_runtime_new_keys(tmp_path):
     assert not rt.reload() and rt.chunk_size == 300
 
 
-def test_yield_prefers_productive_chunk(tmp_path):
+def _members(url):
+    return url.split("/r/")[1].split("/")[0].split("+")
+
+
+def test_yield_prefers_productive_subs(tmp_path):
     p, _, _ = _plan(tmp_path, ["aa1", "aa2", "bb1", "bb2"], size=2)
-    counts = {"aa1+aa2": 0, "bb1+bb2": 0}
-    for i in range(60):
-        key = _next(p).split("/r/")[1].split("/")[0]
+    counts = {"aa": 0, "bb": 0}
+    for _ in range(80):
+        url = _next(p)
+        mem = _members(url)
+        key = "aa" if mem[0].startswith("aa") else "bb"
         counts[key] += 1
-        p.note(key, 80 if key == "aa1+aa2" else 0)
-    assert counts["aa1+aa2"] > 2 * counts["bb1+bb2"] and counts["bb1+bb2"] >= 1
-    assert p.owns("aa1+aa2") and p.top_rates().startswith("1/2:aa1+1:")
+        p.note("+".join(mem), {m: 40 for m in mem} if key == "aa" else {})
+    assert counts["aa"] > 2 * counts["bb"] and counts["bb"] >= 1
+    assert p.rate["aa1"] > p.rate["bb1"]
+
+
+def test_hot_tier_layout(tmp_path):
+    p, _, rt = _plan(tmp_path, [f"s{i}" for i in range(8)], size=8)
+    rt.hot_chunk_size = 2
+    p.rate = {"s3": 1.0, "s5": 0.5, "s1": 0.001}
+    assert p.active()
+    p.relayout()
+    assert p.chunk_count() == 2 and p._chunks[0] == ["s3", "s5"] and len(p._chunks[1]) == 6
+    assert "s3" not in p._chunks[1] and "s1" in p._chunks[1]
+    rt.hot_chunk_size = 1
+    assert p.chunk_count() == 3
+
+
+def test_state_roundtrip(tmp_path):
+    p, f, rt = _plan(tmp_path, ["aaa", "bbb"])
+    p.state_path = tmp_path / "chunk_state.json"
+    assert p.active()
+    p.rate = {"aaa": 0.3, "gone": 9.0}
+    p.save_state()
+    q = ChunkPlan(f, rt, now=lambda: CLK[0], state_path=p.state_path)
+    assert q.rate == {"aaa": 0.3}                         # subs no longer listed are pruned
+
+
+def test_seen_cache_persist(tmp_path):
+    from reddit.seen_cache import SeenCache
+    c = SeenCache(100)
+    c.claim("a"); c.confirm("a"); c.claim("b")             # b stays an unconfirmed claim
+    path = str(tmp_path / "seen.json")
+    SeenCache.write(path, c.snapshot())
+    d = SeenCache(100)
+    assert d.load(path) == 1 and d.has("a") and not d.has("b")
+    assert SeenCache(100).load(str(tmp_path / "none.json")) == 0

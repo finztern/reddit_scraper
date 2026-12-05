@@ -46,7 +46,7 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
             m.inc("unique")
             new += 1
             if tracker:
-                tracker.tag(raw.fullname, url)
+                tracker.tag(raw.fullname, url, raw.subreddit)
             await sender.submit(mapper.to_item(raw, content, collected, parent_mode))
         if demand:
             demand.note_new(new)

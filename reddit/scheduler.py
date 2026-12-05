@@ -159,8 +159,7 @@ class TargetPicker:
 
     def note_sub(self, sub: str, fresh: int) -> None:
         """Credit `fresh` comments (new to us AND unknown to Exorde) to a sub; rate = fresh / seconds since that sub's previous poll (EMA)."""
-        if self.chunks is not None and self.chunks.owns(sub):
-            self.chunks.note(sub, fresh)
+        if self.chunks is not None and self.chunks.owns(sub):  # chunk key: per-sub credit goes via note_chunk
             return
         rec = self._poll.get(sub)
         if not rec or rec[0] <= 1.0 or fresh <= 0:
@@ -170,6 +169,10 @@ class TargetPicker:
             rec[2] = self._rate.get(sub, -1.0)
         r = max(RATE_FLOOR, rec[1] / rec[0])
         self._rate[sub] = r if rec[2] < 0 else 0.7 * rec[2] + 0.3 * r
+
+    def note_chunk(self, key: str, by_sub: dict[str, int]) -> None:
+        if self.chunks is not None:
+            self.chunks.note(key, by_sub)
 
     def note(self, url: str, new: int) -> None:
         m = _SUB_RE.search(url)
