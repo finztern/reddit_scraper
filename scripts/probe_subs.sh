@@ -49,7 +49,8 @@ async def main():
     print(f"{'source':<28}{'st':>5}{'KB':>6}{'t5':>5}{'names':>6}{'page2_new':>10}  sample")
     for label, url in cand:
         s, t = await get(url)
-        open(f"/app/data/samples/subs_{re.sub(r'\\W+', '_', label)}.html", "w", encoding="utf-8").write(t)
+        slug = re.sub(r"\W+", "_", label)
+        open(f"/app/data/samples/subs_{slug}.html", "w", encoding="utf-8").write(t)
         t5 = T5.findall(t)
         names = [n for n in dict.fromkeys(NAME.findall(t)) if n.lower() not in SKIP]
         p2 = "-"
