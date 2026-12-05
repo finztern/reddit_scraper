@@ -1,0 +1,2 @@
+# Priority subs, hot-reloaded (~2 s). One per line (r/ prefix and # comments allowed).
+# Non-empty file = ONLY these subs (in multireddit chunks) + popular. Empty file = old SUBS/subs_extra behaviour.

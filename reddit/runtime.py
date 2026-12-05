@@ -11,8 +11,12 @@ log = logging.getLogger("runtime")
 
 
 class RuntimeConfig:
-    def __init__(self, path: str | Path, target_rate: float = 0.0, buffer_seconds: float = 5.0) -> None:
+    def __init__(self, path: str | Path, target_rate: float = 0.0, buffer_seconds: float = 5.0,
+                 chunk_size: int = 250, pages_per_chunk: int = 2, popular_share: float | None = None) -> None:
         self.path = Path(path)
+        self.chunk_size = chunk_size          # subs per multireddit URL (priority list is split into such chunks)
+        self.pages_per_chunk = pages_per_chunk  # pages per chunk visit: first + (N-1) via after=<last t1>
+        self.popular_share = popular_share    # fixed share of requests to r/popular; None = autotune
         self.target_rate = target_rate        # unique comments/s sent to the collector; 0 = unlimited
         self.buffer_seconds = buffer_seconds  # how many seconds of output are kept pre-fetched
         self._mtime = -1
@@ -30,15 +34,24 @@ class RuntimeConfig:
             d = yaml.safe_load(self.path.read_text()) or {}
             rate = float(d.get("target_rate", self.target_rate))
             buf = float(d.get("buffer_seconds", self.buffer_seconds))
+            cs = int(d.get("chunk_size", self.chunk_size))
+            pp = int(d.get("pages_per_chunk", self.pages_per_chunk))
+            ps = d.get("popular_share", self.popular_share)
+            ps = None if ps is None else float(ps)
             if not (0 <= rate <= 100000 and 1 <= buf <= 300):
                 raise ValueError("target_rate must be 0..100000, buffer_seconds 1..300")
+            if not (1 <= cs <= 1000 and 1 <= pp <= 20 and (ps is None or 0 <= ps <= 1)):
+                raise ValueError("chunk_size 1..1000, pages_per_chunk 1..20, popular_share 0..1")
         except Exception as e:  # noqa: BLE001
             log.warning("runtime.yaml ignored (%s), keeping target_rate=%g", e, self.target_rate)
             return False
-        if first or (rate, buf) != (self.target_rate, self.buffer_seconds):
-            log.info("runtime: target_rate=%g/s buffer_seconds=%g%s", rate, buf, "" if first else " (reloaded)")
-        changed = (rate, buf) != (self.target_rate, self.buffer_seconds)
-        self.target_rate, self.buffer_seconds = rate, buf
+        new = (rate, buf, cs, pp, ps)
+        old = (self.target_rate, self.buffer_seconds, self.chunk_size, self.pages_per_chunk, self.popular_share)
+        if first or new != old:
+            log.info("runtime: target_rate=%g/s buffer_seconds=%g chunk_size=%d pages_per_chunk=%d popular_share=%s%s",
+                     rate, buf, cs, pp, ps, "" if first else " (reloaded)")
+        changed = new != old
+        self.target_rate, self.buffer_seconds, self.chunk_size, self.pages_per_chunk, self.popular_share = new
         return changed
 
     async def watch(self, every: float = 2.0) -> None:

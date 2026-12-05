@@ -1,3 +1,6 @@
 # Hot-reloaded every ~2 s (no restart needed). Edit and save.
 target_rate: 50       # unique (url-check passed) comments/s sent to the collector; 0 = unlimited
 buffer_seconds: 5     # seconds of output kept pre-fetched in the buffer (smooths the flow)
+chunk_size: 250       # subs per multireddit URL (1..1000; 250 is tested, larger is untested)
+pages_per_chunk: 2    # pages per chunk visit: first + (N-1) via after=<last t1> (1..20)
+popular_share: 0.2    # share of requests to r/popular (0..1); null = autotune

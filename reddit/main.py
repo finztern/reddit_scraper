@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from pathlib import Path
 
 from . import config, mapper
 from .autotune import AutoTuner
+from .chunks import ChunkPlan
 from .http_client import HttpClient
 from .limits import PageGate, TokenBucket, TrafficBudget
 from .metrics import Metrics
@@ -85,6 +87,9 @@ async def amain() -> None:
 
     picker = TargetPicker(s.subs, s.popular_weight, s.hot_max, s.static_floor,
                           s.pop_probe, s.pop_sleep_below)
+    picker.rt = rt
+    picker.chunks = ChunkPlan(os.environ.get("SUBS_PRIORITY_FILE") or Path(config.CONFIG_PATH).parent / "subs_priority.txt", rt)
+    m.gauges["chunks"] = lambda: f"{len(picker.chunks.subs)}/{picker.chunks.chunk_count()}"
     m.gauges["top"] = picker.top_rates
     m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
     m.gauges["hot"] = picker.hot_count
@@ -116,7 +121,7 @@ async def amain() -> None:
             sc.stop.set()
 
     def new_direct() -> Scheduler:
-        sc = Scheduler(s, http, m, on_page, demand=demand)
+        sc = Scheduler(s, http, m, on_page, picker=picker, demand=demand)
         scheds.append(sc)
         return sc
 

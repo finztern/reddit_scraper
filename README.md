@@ -119,3 +119,9 @@ docker compose up -d --build && sleep 60 && docker compose logs --tail=5 | tail 
 cd .. && cp .env.example .env      # VPN_MODE=external, SOURCE_MODE=nodes, comment out VPN_SUB_URL
 docker compose up -d --build && docker compose logs -f --tail=30 | grep -E "nodepool|new/s"
 ```
+
+## Chunks + pagination (priority subs)
+`config/subs_priority.txt` (hot-reload ~2 s): your priority subs, one per line. Non-empty = only these subs + popular; empty = old SUBS behaviour.
+The list is split into balanced multireddit URLs `r/a+b+c/comments/?limit=100` (`chunk_size` subs each, 250 tested) and rotated.
+`config/runtime.yaml` (hot-reload): `chunk_size`, `pages_per_chunk` (1 = first page only, 2 = first + `&after=<last t1>`), `popular_share` (0..1, `null` = autotune).
+Extra pages go through the same node right after the first (2-4 s gap); any 403/429/empty page ends the chain. Log gauge `chunks=subs/chunks`.

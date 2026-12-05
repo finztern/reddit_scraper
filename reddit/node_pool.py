@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from .autotune import AutoTuner, Window
+from .chunks import last_t1, page_url
 from .demand import NO_TICKET, Ticket
 from .http_client import NodeClient
 from .limits import PageGate, TrafficBudget
@@ -349,6 +350,8 @@ class NodePool:
             n.warm = True
             n.mult = max(1.0, n.mult * 0.97)
             self._st(n)["checked"] = self._wall()  # keeps a healthy node's record fresh
+            if self.picker.paginate(url):
+                await self._extra_pages(n, url, text)
         elif status == 403:
             n.bad_streak += 1
             if n.warm:
@@ -375,6 +378,51 @@ class NodePool:
             return
         gap = self._interval(n) * random.uniform(1 - s.jitter, 1 + s.jitter)
         await self._sleep(max(0.0, gap - (time.monotonic() - t0)))
+
+    async def _extra_pages(self, n: NodeState, base: str, text: str) -> None:
+        """Cursor pagination on the same node: pages 2..N via after=<last t1>. Any problem ends the chain."""
+        m = self.m
+        for _ in range(self.picker.pages() - 1):
+            after = last_t1(text)
+            if not after or self.stop.is_set():
+                return
+            await self._sleep(random.uniform(2, 4))
+            u = page_url(base, after)
+            n.hist.append(self._mono())
+            try:
+                status, text, nb = await n.client.fetch(u)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                m.inc("fetch_err")
+                return
+            m.inc("pages")
+            m.inc("np_pages")
+            m.inc("bytes", nb)
+            if self.budget:
+                self.budget.add(nb)
+            if status != 200:
+                if status == 429:
+                    m.inc("http_429")
+                    m.inc("np_429")
+                    n.mult = min(n.mult * 1.5, self.s.node_interval_max / max(self.tuner.interval, 1e-6))
+                elif status == 403:
+                    m.inc("http_403")
+                    m.inc("np_403w")
+                else:
+                    m.inc("fetch_err")
+                return
+            try:
+                cnt = await self.on_page(text, u)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                m.warn("on_page", f"nodepool: on_page error {type(e).__name__}", 30)
+                return
+            if cnt == 0:
+                m.inc("pages_empty")
+                m.inc("np_empty")
+                return
 
     # ---- background loops ----
     async def _rescan_loop(self) -> None:

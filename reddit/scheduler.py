@@ -8,6 +8,7 @@ import re
 import time
 from typing import Awaitable, Callable
 
+from .chunks import ChunkPlan, last_t1, page_url
 from .http_client import HttpClient
 from .demand import NO_TICKET, Ticket
 from .metrics import Metrics
@@ -56,6 +57,17 @@ class TargetPicker:
         self._rate: dict[str, float] = {}   # EMA of new comments/s per sub (unknown -> RATE_PRIOR)
         self._n = 0
         self._acc = 0.0
+        self.chunks: ChunkPlan | None = None   # priority list in chunks (set by main); inactive when the file is empty
+        self.rt = None                          # RuntimeConfig: popular_share / pages_per_chunk
+
+    def _chunk_mode(self) -> bool:
+        return self.chunks is not None and self.chunks.active()
+
+    def paginate(self, url: str) -> bool:
+        return self._chunk_mode() and not self.is_popular(url) and "&after=" not in url
+
+    def pages(self) -> int:
+        return max(1, int(self.rt.pages_per_chunk)) if self.rt else 1
 
     def observe(self, subs: list[str]) -> None:
         """Popular page parsed: count comments per sub (decayed) and refresh the hot list (top subs by activity)."""
@@ -111,6 +123,8 @@ class TargetPicker:
         return len(self._hot)
 
     def _sub(self) -> str:
+        if self._chunk_mode():
+            return self.chunks.next_url()
         if self.static and self._hot:  # floor: separate configured subs are never starved by hot ones
             self._sacc += self.floor
             if self._sacc >= 1.0:
@@ -159,7 +173,9 @@ class TargetPicker:
 
     def pick(self) -> str:
         """Direct mode: `popular_weight` popular requests per one sub request."""
-        if not self.subs:
+        if self.rt is not None and self.rt.popular_share is not None:
+            return self.pick_share(self.rt.popular_share)
+        if not self.subs and not self._chunk_mode():
             return POPULAR_URL
         if self._pop_asleep:
             return POPULAR_URL if self._probe_due() else self._sub()
@@ -168,7 +184,9 @@ class TargetPicker:
 
     def pick_share(self, share: float) -> str:
         """Nodes mode: fraction `share` of requests goes to popular (deterministic accumulator)."""
-        if not self.subs:
+        if self.rt is not None and self.rt.popular_share is not None:
+            share = self.rt.popular_share
+        if not self.subs and not self._chunk_mode():
             return POPULAR_URL
         if self._pop_asleep:
             return POPULAR_URL if self._probe_due() else self._sub()
@@ -271,4 +289,27 @@ class Scheduler:
         if n == 0:
             self.m.inc("pages_empty")
             self._win[1] += 1
+        elif self.picker.paginate(url):
+            await self._extra_pages(url, text)
         return n
+
+    async def _extra_pages(self, base: str, text: str) -> None:
+        """Cursor pagination: pages 2..N via after=<last t1>. Any problem ends the chain."""
+        for _ in range(self.picker.pages() - 1):
+            after = last_t1(text)
+            if not after:
+                return
+            await self._sleep(random.uniform(1.0, 2.0))
+            u = page_url(base, after)
+            try:
+                status, text = await self.http.fetch(u)
+            except Exception:  # noqa: BLE001
+                self.m.inc("fetch_err")
+                return
+            self.m.inc("pages")
+            if status != 200:
+                self.m.inc(f"http_{status}" if status in (403, 429) else "fetch_err")
+                return
+            if await self.on_page(text, u) == 0:
+                self.m.inc("pages_empty")
+                return
