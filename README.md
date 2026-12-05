@@ -125,3 +125,4 @@ docker compose up -d --build && docker compose logs -f --tail=30 | grep -E "node
 The list is split into balanced multireddit URLs `r/a+b+c/comments/?limit=100` (`chunk_size` subs each, 250 tested) and rotated.
 `config/runtime.yaml` (hot-reload): `chunk_size`, `pages_per_chunk` (1 = first page only, 2 = first + `&after=<last t1>`), `popular_share` (0..1, `null` = autotune).
 Extra pages go through the same node right after the first (2-4 s gap); any 403/429/empty page ends the chain. Log gauge `chunks=subs/chunks`.
+Chunk choice is yield-driven: each chunk's learned fresh/s (passed url-check) x time since its last poll; productive chunks are polled more often, dead ones rarely (`top` gauge = active/total chunks and best rates). Rates are relearned after restart or when the list/`chunk_size` changes.

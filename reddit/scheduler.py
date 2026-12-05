@@ -115,6 +115,8 @@ class TargetPicker:
 
     def top_rates(self, n: int = 3) -> str:
         """Diagnostics: learned fresh-comments/s of the best subs and how many subs are worth polling (>=0.1/s)."""
+        if self._chunk_mode():
+            return self.chunks.top_rates(n)
         r = sorted(self._rate.items(), key=lambda kv: kv[1], reverse=True)
         act = sum(1 for _, v in r if v >= 0.1)
         return f"{act}/{len(self.subs)}:" + ",".join(f"{k}:{v:.2f}" for k, v in r[:n])
@@ -157,6 +159,9 @@ class TargetPicker:
 
     def note_sub(self, sub: str, fresh: int) -> None:
         """Credit `fresh` comments (new to us AND unknown to Exorde) to a sub; rate = fresh / seconds since that sub's previous poll (EMA)."""
+        if self.chunks is not None and self.chunks.owns(sub):
+            self.chunks.note(sub, fresh)
+            return
         rec = self._poll.get(sub)
         if not rec or rec[0] <= 1.0 or fresh <= 0:
             return
