@@ -30,9 +30,9 @@ def extract(page: str) -> tuple[list[str], str | None]:
     names: list[str] = []
     for i, m in enumerate(ms):
         end = ms[i + 1].start() if i + 1 < len(ms) else min(len(page), m.end() + 4000)
-        n = _NAME.search(page[m.end():end])
-        if n and n.group(1).lower() not in _SKIP:
-            names.append(n.group(1))
+        n = next((x for x in _NAME.findall(page[m.end():end]) if x.lower() not in _SKIP), None)
+        if n:
+            names.append(n)
     return names, (ms[-1].group(1) if ms else None)
 
 
