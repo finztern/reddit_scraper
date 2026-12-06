@@ -26,6 +26,8 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
             picker.observe([r.subreddit for r in raws])
         m.inc("pages_cmt")
         collected = mapper.utc_now_str()
+        if picker is not None and picker.paginate(url):   # chunk page 1: measure per-sub activity
+            picker.observe_chunk(url, raws, collected)
         dups = new = 0
         for raw in raws:
             if seen.has(raw.fullname):  # cheap early exit: most comments repeat between nodes

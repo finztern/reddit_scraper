@@ -88,43 +88,59 @@ def test_runtime_new_keys(tmp_path):
     assert not rt.reload() and rt.chunk_size == 300
 
 
-def _members(url):
-    return url.split("/r/")[1].split("/")[0].split("+")
-
-
-def test_yield_prefers_productive_subs(tmp_path):
-    p, _, _ = _plan(tmp_path, ["aa1", "aa2", "bb1", "bb2"], size=2)
-    counts = {"aa": 0, "bb": 0}
-    for _ in range(80):
-        url = _next(p)
-        mem = _members(url)
-        key = "aa" if mem[0].startswith("aa") else "bb"
-        counts[key] += 1
-        p.note("+".join(mem), {m: 40 for m in mem} if key == "aa" else {})
-    assert counts["aa"] > 2 * counts["bb"] and counts["bb"] >= 1
-    assert p.rate["aa1"] > p.rate["bb1"]
-
-
-def test_hot_tier_layout(tmp_path):
-    p, _, rt = _plan(tmp_path, [f"s{i}" for i in range(8)], size=8)
+def test_activity_drives_selection_and_hot_tier(tmp_path):
+    p, _, rt = _plan(tmp_path, ["aa1", "aa2", "bb1", "bb2"], size=2)
     rt.hot_chunk_size = 2
-    p.rate = {"s3": 1.0, "s5": 0.5, "s1": 0.001}
-    assert p.active()
+    counts = {"aa": 0, "bb": 0}
+    for _ in range(60):
+        url = _next(p)
+        mem = url.split("/r/")[1].split("/")[0].split("+")
+        counts["aa" if mem[0].startswith("aa") else "bb"] += 1
+        p.observe("+".join(mem), {m: 60 for m in mem if m.startswith("aa")}, 120.0)   # aa: 0.5/s each, bb: dead
+    assert p.act["aa1"] > 0.3 and p.act["bb1"] < 0.01
+    assert counts["aa"] > 2 * counts["bb"] and counts["bb"] >= 1
     p.relayout()
-    assert p.chunk_count() == 2 and p._chunks[0] == ["s3", "s5"] and len(p._chunks[1]) == 6
-    assert "s3" not in p._chunks[1] and "s1" in p._chunks[1]
-    rt.hot_chunk_size = 1
-    assert p.chunk_count() == 3
+    assert p.chunk_count() == 2 and sorted(p._chunks[0]) == ["aa1", "aa2"] and p._hot == 2
+    assert p.owns("+".join(p._chunks[0])) and p.top_rates().startswith("2hot/4known:")
+
+
+def test_page_activity_window():
+    from reddit.chunks import page_activity
+    from reddit.models import RawComment
+
+    def rc(sub, t):
+        return RawComment("t1_x", sub, "u", "/r/a/comments/1/s/x/", t, 1, "b")
+
+    raws = [rc("a", "2026-12-06T10:00:50Z"), rc("b", "2026-12-06T10:00:10Z"), rc("a", "2026-12-06T10:00:00Z")]
+    counts, window = page_activity(raws, "2026-12-06T10:02:00Z")
+    assert counts == {"a": 2, "b": 1} and window == 120.0
+
+
+def test_hot_subs_cap(tmp_path):
+    p, _, rt = _plan(tmp_path, [f"s{i}" for i in range(6)], size=6)
+    rt.hot_chunk_size, rt.hot_subs = 5, 2
+    p.act = {"s0": 0.5, "s1": 0.4, "s2": 0.3, "s3": 0.0001}
+    assert p.active() and p.chunk_count() == 2 and p._chunks[0] == ["s0", "s1"] and p._hot == 2
 
 
 def test_state_roundtrip(tmp_path):
     p, f, rt = _plan(tmp_path, ["aaa", "bbb"])
     p.state_path = tmp_path / "chunk_state.json"
     assert p.active()
-    p.rate = {"aaa": 0.3, "gone": 9.0}
+    p.act = {"aaa": 0.3, "gone": 9.0}
     p.save_state()
     q = ChunkPlan(f, rt, now=lambda: CLK[0], state_path=p.state_path)
-    assert q.rate == {"aaa": 0.3}                         # subs no longer listed are pruned
+    assert q.act == {"aaa": 0.3}                           # subs no longer listed are pruned
+
+
+def test_pagination_gate():
+    from reddit.chunks import worth_next
+    from reddit.pipeline import PageResult
+    r = PageResult(100)
+    r.new = 60
+    q = PageResult(100)
+    q.new = 10
+    assert worth_next(r) and worth_next(100) and not worth_next(q)
 
 
 def test_seen_cache_persist(tmp_path):
@@ -136,22 +152,3 @@ def test_seen_cache_persist(tmp_path):
     d = SeenCache(100)
     assert d.load(path) == 1 and d.has("a") and not d.has("b")
     assert SeenCache(100).load(str(tmp_path / "none.json")) == 0
-
-
-def test_hot_subs_cap_and_gate(tmp_path):
-    from reddit.chunks import worth_next
-    from reddit.pipeline import PageResult
-    p, _, rt = _plan(tmp_path, [f"s{i}" for i in range(6)], size=6)
-    rt.hot_chunk_size, rt.hot_subs = 5, 2
-    p.rate = {"s0": 0.5, "s1": 0.4, "s2": 0.3, "s3": 0.0001}
-    assert p.active() and p.chunk_count() == 2 and p._chunks[0] == ["s0", "s1"] and p._hot == 2
-    r = PageResult(100)
-    r.new = 60
-    assert worth_next(r) and worth_next(100) and not worth_next(_res(100, 10))
-
-
-def _res(n, new):
-    from reddit.pipeline import PageResult
-    r = PageResult(n)
-    r.new = new
-    return r

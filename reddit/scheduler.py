@@ -8,7 +8,7 @@ import re
 import time
 from typing import Awaitable, Callable
 
-from .chunks import ChunkPlan, last_t1, page_url, worth_next
+from .chunks import ChunkPlan, last_t1, page_activity, page_url, worth_next
 from .http_client import HttpClient
 from .demand import NO_TICKET, Ticket
 from .metrics import Metrics
@@ -170,9 +170,15 @@ class TargetPicker:
         r = max(RATE_FLOOR, rec[1] / rec[0])
         self._rate[sub] = r if rec[2] < 0 else 0.7 * rec[2] + 0.3 * r
 
-    def note_chunk(self, key: str, by_sub: dict[str, int]) -> None:
-        if self.chunks is not None:
-            self.chunks.note(key, by_sub)
+    def note_chunk(self, key: str, by_sub: dict[str, int]) -> None:  # fresh-credit hook (activity is measured from pages)
+        return
+
+    def observe_chunk(self, url: str, raws, collected: str) -> None:
+        """Page 1 of a chunk listing parsed: feed per-sub comment counts + covered window into the activity model."""
+        m = _SUB_RE.search(url)
+        if m and self.chunks is not None and raws:
+            counts, window = page_activity(raws, collected)
+            self.chunks.observe(m.group(1), counts, window)
 
     def note(self, url: str, new: int) -> None:
         m = _SUB_RE.search(url)
