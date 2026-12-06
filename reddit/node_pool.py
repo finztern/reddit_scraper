@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from .autotune import AutoTuner, Window
-from .chunks import last_t1, page_url
+from .chunks import last_t1, page_url, worth_next
 from .demand import NO_TICKET, Ticket
 from .http_client import NodeClient
 from .limits import PageGate, TrafficBudget
@@ -350,7 +350,7 @@ class NodePool:
             n.warm = True
             n.mult = max(1.0, n.mult * 0.97)
             self._st(n)["checked"] = self._wall()  # keeps a healthy node's record fresh
-            if self.picker.paginate(url):
+            if self.picker.paginate(url) and worth_next(cnt):
                 await self._extra_pages(n, url, text)
         elif status == 403:
             n.bad_streak += 1
@@ -422,6 +422,8 @@ class NodePool:
             if cnt == 0:
                 m.inc("pages_empty")
                 m.inc("np_empty")
+                return
+            if not worth_next(cnt):
                 return
 
     # ---- background loops ----

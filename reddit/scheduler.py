@@ -8,7 +8,7 @@ import re
 import time
 from typing import Awaitable, Callable
 
-from .chunks import ChunkPlan, last_t1, page_url
+from .chunks import ChunkPlan, last_t1, page_url, worth_next
 from .http_client import HttpClient
 from .demand import NO_TICKET, Ticket
 from .metrics import Metrics
@@ -297,7 +297,7 @@ class Scheduler:
         if n == 0:
             self.m.inc("pages_empty")
             self._win[1] += 1
-        elif self.picker.paginate(url):
+        elif self.picker.paginate(url) and worth_next(n):
             await self._extra_pages(url, text)
         return n
 
@@ -318,6 +318,9 @@ class Scheduler:
             if status != 200:
                 self.m.inc(f"http_{status}" if status in (403, 429) else "fetch_err")
                 return
-            if await self.on_page(text, u) == 0:
+            c = await self.on_page(text, u)
+            if c == 0:
                 self.m.inc("pages_empty")
+                return
+            if not worth_next(c):
                 return

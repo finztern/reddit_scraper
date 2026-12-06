@@ -5,6 +5,12 @@ from . import filters, mapper, parser
 from .scheduler import TargetPicker
 
 
+class PageResult(int):
+    """Comment count of a page; `.new` = how many were new to us (drives the pagination gate)."""
+
+    new: int = 0
+
+
 def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None, picker=None, tracker=None):
     async def on_page(text: str, url: str = "") -> int:
         raws = parser.parse(text)
@@ -66,6 +72,8 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
             m.inc("pop_dup", dups)
             if sat:
                 m.inc("pop_sat")
-        return n
+        res = PageResult(n)
+        res.new = new + 0
+        return res
 
     return on_page

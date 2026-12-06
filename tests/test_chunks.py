@@ -136,3 +136,22 @@ def test_seen_cache_persist(tmp_path):
     d = SeenCache(100)
     assert d.load(path) == 1 and d.has("a") and not d.has("b")
     assert SeenCache(100).load(str(tmp_path / "none.json")) == 0
+
+
+def test_hot_subs_cap_and_gate(tmp_path):
+    from reddit.chunks import worth_next
+    from reddit.pipeline import PageResult
+    p, _, rt = _plan(tmp_path, [f"s{i}" for i in range(6)], size=6)
+    rt.hot_chunk_size, rt.hot_subs = 5, 2
+    p.rate = {"s0": 0.5, "s1": 0.4, "s2": 0.3, "s3": 0.0001}
+    assert p.active() and p.chunk_count() == 2 and p._chunks[0] == ["s0", "s1"] and p._hot == 2
+    r = PageResult(100)
+    r.new = 60
+    assert worth_next(r) and worth_next(100) and not worth_next(_res(100, 10))
+
+
+def _res(n, new):
+    from reddit.pipeline import PageResult
+    r = PageResult(n)
+    r.new = new
+    return r

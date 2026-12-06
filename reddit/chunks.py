@@ -14,12 +14,19 @@ log = logging.getLogger("chunks")
 PAGE_CAP = 100.0      # comments per page
 SUB_PRIOR = 0.02      # fresh/s assumed for a sub nobody measured yet (explore)
 RATE_FLOOR = 0.0005   # dead subs are still re-checked eventually
-HOT_MIN = 0.01        # fresh/s (~36/h): at or above this a sub goes to the small "hot" chunks
-SETTLE = 10.0         # sec after a poll before per-sub fresh counts are final (url-check latency)
+HOT_MIN = 0.002       # fresh/s (~7/h): minimum to count as hot; the best rt.hot_subs of those go to small chunks
+PAGINATE_MIN_NEW = 0.5  # next page is fetched only if >= this share of the previous page was new to us
+SETTLE = 30.0         # sec after a poll before per-sub fresh counts are final (url-check latency)
 RELAYOUT_EVERY = 600.0  # chunks are rebuilt from learned sub rates this often
 
 _SUB = re.compile(r"^[A-Za-z0-9_]{2,21}$")
 _LAST_T1 = re.compile(r'data-fullname="(t1_[a-z0-9]+)"')
+
+
+def worth_next(cnt) -> bool:
+    """Pagination gate: go deeper only while pages are mostly unseen comments (cnt may carry `.new`)."""
+    new = getattr(cnt, "new", None)
+    return True if new is None else new >= PAGINATE_MIN_NEW * max(int(cnt), 1)
 
 
 def last_t1(page: str) -> str | None:
@@ -125,11 +132,12 @@ class ChunkPlan:
     def _layout(self) -> None:
         size, hsize = max(1, int(self.rt.chunk_size)), max(1, int(getattr(self.rt, "hot_chunk_size", 25)))
         epoch = int((self._now() - self._t0) // RELAYOUT_EVERY)
-        key = (self._ver, size, hsize, epoch)
+        key = (self._ver, size, hsize, int(getattr(self.rt, "hot_subs", 1500)), epoch)
         if key == self._layout_key:
             return
         self._layout_key = key
-        hot = sorted((s for s in self.subs if self.rate.get(s, 0.0) >= HOT_MIN), key=lambda s: -self.rate[s])
+        nhot = max(0, int(getattr(self.rt, "hot_subs", 1500)))
+        hot = sorted((s for s in self.subs if self.rate.get(s, 0.0) >= HOT_MIN), key=lambda s: -self.rate[s])[:nhot]
         hs = set(hot)
         rest = [s for s in self.subs if s not in hs]
         hc, cc = _split(hot, hsize), _split(rest, size)
