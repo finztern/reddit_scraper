@@ -27,6 +27,12 @@ POP_OK_MIN = 30      # a popular page with fewer comments counts as empty/thin
 HOT_DECAY = 0.97     # per popular page
 HOT_MIN = 3.0         # min decayed activity to count as hot
 _SUB_RE = re.compile(r"/r/([^/]+)/comments/")
+_GEO_RE = re.compile(r"geo_filter=([A-Z]{2})")
+
+
+def geo_of(url: str) -> str:
+    m = _GEO_RE.search(url)
+    return m.group(1) if m else ""
 
 
 def sub_url(sub: str) -> str:
@@ -57,6 +63,7 @@ class TargetPicker:
         self._rate: dict[str, float] = {}   # EMA of new comments/s per sub (unknown -> RATE_PRIOR)
         self._n = 0
         self._acc = 0.0
+        self._gi = 0                            # rotation index over [plain popular] + rt.popular_geos
         self.chunks: ChunkPlan | None = None   # priority list in chunks (set by main); inactive when the file is empty
         self.rt = None                          # RuntimeConfig: popular_share / pages_per_chunk
 
@@ -185,34 +192,42 @@ class TargetPicker:
         if m:
             self.note_sub(m.group(1), new)
 
+    def _pop_url(self) -> str:
+        """Plain popular, or (rt.popular_geos set) round-robin over plain + geo_filter variants."""
+        geos = list(getattr(self.rt, "popular_geos", None) or []) if self.rt is not None else []
+        if not geos:
+            return POPULAR_URL
+        self._gi = (self._gi + 1) % (len(geos) + 1)
+        return POPULAR_URL if self._gi == 0 else f"{POPULAR_URL}&geo_filter={geos[self._gi - 1]}"
+
     def pick(self) -> str:
         """Direct mode: `popular_weight` popular requests per one sub request."""
         if self.rt is not None and self.rt.popular_share is not None:
             return self.pick_share(self.rt.popular_share)
         if not self.subs and not self._chunk_mode():
-            return POPULAR_URL
+            return self._pop_url()
         if self._pop_asleep:
-            return POPULAR_URL if self._probe_due() else self._sub()
+            return self._pop_url() if self._probe_due() else self._sub()
         self._n += 1
-        return self._sub() if self._n % (self.weight + 1) == 0 else POPULAR_URL
+        return self._sub() if self._n % (self.weight + 1) == 0 else self._pop_url()
 
     def pick_share(self, share: float) -> str:
         """Nodes mode: fraction `share` of requests goes to popular (deterministic accumulator)."""
         if self.rt is not None and self.rt.popular_share is not None:
             share = self.rt.popular_share
         if not self.subs and not self._chunk_mode():
-            return POPULAR_URL
+            return self._pop_url()
         if self._pop_asleep:
-            return POPULAR_URL if self._probe_due() else self._sub()
+            return self._pop_url() if self._probe_due() else self._sub()
         self._acc += max(0.0, min(1.0, share))
         if self._acc >= 1.0:
             self._acc -= 1.0
-            return POPULAR_URL
+            return self._pop_url()
         return self._sub()
 
     @staticmethod
     def is_popular(url: str) -> bool:
-        return url == POPULAR_URL
+        return url.startswith(POPULAR_URL)
 
 
 class Scheduler:

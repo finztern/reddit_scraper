@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import filters, mapper, parser
-from .scheduler import TargetPicker
+from .scheduler import TargetPicker, geo_of
 
 
 class PageResult(int):
@@ -17,6 +17,8 @@ def make_on_page(s, m, seen, sender, parent_mode: str, bucket=None, demand=None,
         n = len(raws)
         pop = TargetPicker.is_popular(url)
         m.inc("pop_req" if pop else "sub_req")
+        if pop:
+            m.inc("gr_" + (geo_of(url) or "ALL"))
         m.inc("comments", n)
         if pop and picker:
             picker.pop_result(n)

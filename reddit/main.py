@@ -97,6 +97,14 @@ async def amain() -> None:
         return f"{m.c[f] / m.c[r]:.1f}" if m.c[r] else "-"
 
     m.gauges["fresh_per_req"] = lambda: f"pop={_fpr('pop_fresh', 'pop_req')} subs={_fpr('sub_fresh', 'sub_req')}"
+    def _geo_yield() -> str:
+        out = []
+        for g in ["ALL"] + list(rt.popular_geos):
+            r = m.c["gr_" + g]
+            out.append(f"{g}={m.c['gf_' + g] / r:.1f}" if r else f"{g}=-")
+        return ",".join(out)
+
+    m.gauges["geo_yield"] = _geo_yield
     m.gauges["top"] = picker.top_rates
     m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
     m.gauges["hot"] = picker.hot_count

@@ -152,3 +152,34 @@ def test_seen_cache_persist(tmp_path):
     d = SeenCache(100)
     assert d.load(path) == 1 and d.has("a") and not d.has("b")
     assert SeenCache(100).load(str(tmp_path / "none.json")) == 0
+
+
+def test_popular_geo_rotation_and_yield(tmp_path):
+    from reddit.metrics import Metrics
+    from reddit.scheduler import POPULAR_URL, TargetPicker, geo_of
+    from reddit.yield_stats import YieldTracker
+    rt = RuntimeConfig(tmp_path / "none.yaml", 0, 5, popular_geos=["gb", "DE"])
+    rt.popular_geos = ["GB", "DE"]
+    rt.popular_share = 1.0
+    pk = TargetPicker(["x"], 3)
+    pk.rt = rt
+    urls = [pk.pick_share(0.0) for _ in range(6)]
+    assert [geo_of(u) for u in urls] == ["GB", "DE", "", "GB", "DE", ""] and all(TargetPicker.is_popular(u) for u in urls)
+    assert urls[2] == POPULAR_URL
+    m = Metrics()
+    yt = YieldTracker(m, pk)
+    yt.tag("t1_a", urls[0]); yt.tag("t1_b", urls[2])
+    yt.checked([{"external_id": "t1_a"}, {"external_id": "t1_b"}], {"t1_a"})
+    assert m.c["gf_GB"] == 1 and m.c["gf_ALL"] == 0 and m.c["pop_fresh"] == 1
+
+
+def test_runtime_popular_geos(tmp_path):
+    f = tmp_path / "r.yaml"
+    f.write_text("popular_geos: [gb, De]\n")
+    assert RuntimeConfig(f, 0, 5).popular_geos == ["GB", "DE"]
+    f.write_text("popular_geos: [USA]\n")
+    import os, time
+    os.utime(f, ns=(time.time_ns() + 10**9,) * 2)
+    rt = RuntimeConfig(tmp_path / "none.yaml", 0, 5, popular_geos=["GB"])
+    rt.path = f
+    assert not rt.reload() and rt.popular_geos == ["GB"]

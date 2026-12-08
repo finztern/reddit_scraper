@@ -1,7 +1,7 @@
 """Yield by source: which comments survived url-check (new to Exorde), per popular / per sub."""
 from __future__ import annotations
 
-from .scheduler import _SUB_RE, TargetPicker
+from .scheduler import _SUB_RE, TargetPicker, geo_of
 
 
 class YieldTracker:
@@ -19,7 +19,8 @@ class YieldTracker:
         if sub:
             self._sub[external_id] = sub
         if TargetPicker.is_popular(url):
-            self._src[external_id] = ""
+            g = geo_of(url)
+            self._src[external_id] = f"~{g}" if g else ""
         else:
             mt = _SUB_RE.search(url)
             if mt:
@@ -33,8 +34,9 @@ class YieldTracker:
             sub = self._sub.pop(i["external_id"], "")
             if src is None or i["external_id"] not in fresh_ids:
                 continue
-            if src == "":
+            if src == "" or src.startswith("~"):
                 self.m.inc("pop_fresh")
+                self.m.inc("gf_" + (src[1:] or "ALL"))
             else:
                 self.m.inc("sub_fresh")
                 per[src] = per.get(src, 0) + 1
