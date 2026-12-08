@@ -41,6 +41,8 @@ class Sender:
         self._open_until = 0.0
         self._tasks: list[asyncio.Task] = []
         self._stopping = False
+        metrics.gauges["q"] = lambda: (f"in={self._in.qsize()} chk={self._cbatches.qsize()}/{self._cbatches.maxsize} "
+                                       f"rdy={self._ready.qsize()} snd={self._batches.qsize()}/{self._batches.maxsize}")
         metrics.gauges["queue"] = lambda: self._in.qsize() + self._ready.qsize() + (self._batches.qsize() + self._cbatches.qsize()) * s.batch_max
 
     def pending(self) -> int:
