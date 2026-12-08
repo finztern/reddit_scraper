@@ -93,6 +93,10 @@ async def amain() -> None:
     picker.chunks = ChunkPlan(os.environ.get("SUBS_PRIORITY_FILE") or Path(config.CONFIG_PATH).parent / "subs_priority.txt", rt,
                              state_path=data / "chunk_state.json")
     m.gauges["chunks"] = lambda: f"{len(picker.chunks.subs)}/{picker.chunks.chunk_count()}"
+    def _fpr(f: str, r: str) -> str:
+        return f"{m.c[f] / m.c[r]:.1f}" if m.c[r] else "-"
+
+    m.gauges["fresh_per_req"] = lambda: f"pop={_fpr('pop_fresh', 'pop_req')} subs={_fpr('sub_fresh', 'sub_req')}"
     m.gauges["top"] = picker.top_rates
     m.gauges["pop_sleep"] = lambda: int(picker.popular_asleep())
     m.gauges["hot"] = picker.hot_count
