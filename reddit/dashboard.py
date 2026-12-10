@@ -12,7 +12,8 @@ from .metrics import Metrics
 log = logging.getLogger("dashboard")
 
 KEYS = ("pages", "pages_empty", "comments", "unique", "dup", "sent", "http_403", "http_429", "fetch_err",
-        "store_err", "uc_err", "uc_in", "uc_known", "spooled", "bytes", "pages_cold403", "node_quarantine")
+        "store_err", "uc_err", "uc_in", "uc_known", "spooled", "bytes", "pages_cold403", "node_quarantine",
+        "pop_req", "sub_req", "pop_cmt", "sub_cmt", "pop_fresh", "sub_fresh")
 
 
 class Sampler:
@@ -44,6 +45,9 @@ class Sampler:
             "rep": pct(d["dup"], d["dup"] + d["unique"]), "mbs": round(d["bytes"] / 1e6 / dt, 3),
             "e403": d["http_403"], "e429": d["http_429"], "efetch": d["fetch_err"],
             "estore": d["store_err"], "euc": d["uc_err"],
+            "popf": round(d["pop_fresh"] / dt, 2), "subf": round(d["sub_fresh"] / dt, 2),
+            "popr": round(d["pop_req"] / dt, 2), "subr": round(d["sub_req"] / dt, 2),
+            "popc": round(d["pop_cmt"] / dt, 1), "subc": round(d["sub_cmt"] / dt, 1),
             "queue": self._gv("queue"), "buf": self._gv("buf"),
         }
         self._snap, self._t = cur, now
@@ -129,7 +133,9 @@ const CH=[
  {t:'empty % · url-check known % · repeats %',s:[['empty','empty%',C.y],['known','known%',C.b],['rep','rep%',C.p]],max:100},
  {t:'errors per 2 s',s:[['e403','403',C.r],['e429','429',C.o],['efetch','fetch',C.y],['estore','store',C.p],['euc','url-check',C.b]]},
  {t:'backlog: queue · buf (items)',s:[['queue','queue',C.o],['buf','buf',C.g]]},
- {t:'traffic MB/s',s:[['mbs','MB/s',C.g]]}];
+ {t:'traffic MB/s',s:[['mbs','MB/s',C.g]]},
+ {t:'fresh/s (passed url-check): popular vs subs',s:[['popf','popular',C.o],['subf','subs',C.g]]},
+ {t:'page requests/s: popular vs subs',s:[['popr','popular',C.o],['subr','subs',C.g]]}];
 const $=id=>document.getElementById(id);
 $('charts').innerHTML=CH.map((c,i)=>`<div class="card ch"><h3>${c.t}</h3><canvas id="c${i}"></canvas><div class="lg">${c.s.map(x=>`<u style="color:${x[2]}">● ${x[1]}</u>`).join('')}</div></div>`).join('');
 function draw(cv,pts,c){const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;
@@ -153,6 +159,10 @@ async function tick(){try{const d=await (await fetch('/api')).json();const P=d.p
  ['empty %',emp.toFixed(0),emp>40?'bad':emp>25?'warn':'ok'],['known % (url-check)',avg(L,'known').toFixed(0),''],['repeats %',avg(L,'rep').toFixed(0),''],
  ['403 / 429 (30 s)',e('e403')+' / '+e('e429'),e('e403')+e('e429')?'warn':'ok'],
  ['store / url-check err',e('estore')+' / '+e('euc'),eb?'bad':'ok'],['queue',g('queue'),''],['buf',g('buf'),''],['rate (target)',g('rate'),''],
+ ['fresh/s popular',avg(L,'popf').toFixed(1),''],['fresh/s subs',avg(L,'subf').toFixed(1),'ok'],['subs share %',(100*avg(L,'subf')/Math.max(1e-9,avg(L,'subf')+avg(L,'popf'))).toFixed(0),''],
+ ['fresh/req pop · subs',(avg(L,'popf')/Math.max(1e-9,avg(L,'popr'))).toFixed(1)+' · '+(avg(L,'subf')/Math.max(1e-9,avg(L,'subr'))).toFixed(1),''],
+ ['req/s pop · subs',avg(L,'popr').toFixed(2)+' · '+avg(L,'subr').toFixed(2),''],['comments/s pop · subs',avg(L,'popc').toFixed(0)+' · '+avg(L,'subc').toFixed(0),''],
+ ['subs / chunks',g('chunks'),''],['sub activity (top)',g('top'),''],
  ['url-check latency, s',g('uc_lat'),''],['nodes good/total',g('nodes'),''],['iv s · pop share',g('iv')+' · '+g('pop'),''],['GB / day',g('gb_day'),'']];
  $('cards').innerHTML=cards.map(c=>`<div class="card"><span>${c[0]}</span><b class="${c[2]}">${c[1]}</b></div>`).join('');
  CH.forEach((c,i)=>draw($('c'+i),P,c));
