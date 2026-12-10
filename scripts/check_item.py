@@ -3,6 +3,7 @@
 Usage:
   python scripts/check_item.py items.json|items.jsonl   # {"items":[..]}, [..] or one item per line
   python scripts/check_item.py page.html                # parse -> filter -> map -> validate
+  --allow-null-parent  do not fail on external_parent_id=null (default: null parent is an error)
 """
 from __future__ import annotations
 
@@ -18,10 +19,10 @@ REQUIRED = {"content", "external_id", "created_at", "collected_at", "url", "titl
             "username", "external_parent_id", "domain", "summary"}
 OPTIONAL = {"userprofile_url"}
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-SUMMARY_KEYS = {"platform", "communityName", "data_type", "score"}
+SUMMARY_KEYS = {"score", "upvote_ratio", "num_comments", "communityName", "data_type"}
 
 
-def validate(it: dict) -> list[str]:
+def validate(it: dict, require_parent: bool = False) -> list[str]:
     e: list[str] = []
     keys = set(it)
     if keys - REQUIRED - OPTIONAL:
@@ -56,6 +57,8 @@ def validate(it: dict) -> list[str]:
     if not isinstance(it["author"], str) or not re.fullmatch(r"[0-9a-f]{40}", it["author"]):
         e.append("author must be 40 hex")
     p = it["external_parent_id"]
+    if p is None and require_parent:
+        e.append("external_parent_id is null (Exorde requires it populated and accurate)")
     if p is not None and (not isinstance(p, str) or not re.fullmatch(r"t[13]_[0-9a-z]+", p) or p == eid):
         e.append("external_parent_id must be null or t1_/t3_ id (not self)")
     if it["domain"] != "reddit.com":
@@ -72,13 +75,16 @@ def validate(it: dict) -> list[str]:
         if isinstance(d, dict):
             if set(d) != SUMMARY_KEYS:
                 e.append(f"summary keys must be {sorted(SUMMARY_KEYS)}")
-            if d.get("platform") != "reddit" or d.get("data_type") != "comment":
-                e.append("summary platform/data_type wrong")
-            if not isinstance(d.get("communityName"), str) or not d.get("communityName"):
-                e.append("summary communityName missing")
+            if d.get("data_type") != "comment":
+                e.append("summary data_type must be comment")
+            if not all(isinstance(v, str) for v in d.values()):
+                e.append("summary values must all be strings (unknown = \"\")")
+            cn = d.get("communityName")
+            if not isinstance(cn, str) or not re.fullmatch(r"r/[A-Za-z0-9_]{2,21}", cn):
+                e.append("summary communityName must be r/<sub>")
             sc = d.get("score")
-            if sc is not None and (isinstance(sc, bool) or not isinstance(sc, int)):
-                e.append("summary score must be int or null")
+            if isinstance(sc, str) and sc != "" and not re.fullmatch(r"-?\d+", sc):
+                e.append("summary score must be integer string or empty")
         elif d is not None:
             e.append("summary JSON must be an object")
     if "userprofile_url" in it and it["userprofile_url"] != f"https://www.reddit.com/user/{u}":
@@ -108,11 +114,13 @@ def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
         return 2
+    strict = "--allow-null-parent" not in argv
+    argv = [a for a in argv if not a.startswith("--")]
     bad = total = 0
     for a in argv:
         for it in _load(Path(a)):
             total += 1
-            errs = validate(it)
+            errs = validate(it, strict)
             if errs:
                 bad += 1
                 print(f"{it.get('external_id')}: {'; '.join(errs)}")

@@ -110,6 +110,18 @@ def parent_id(raw: RawComment, mode: str) -> str | None:
     return None  # "null": do not invent a parent
 
 
+def make_summary(raw: RawComment) -> str:
+    """Exorde per-platform summary: JSON string, all values strings, unknown = ""."""
+    sub = raw.subreddit
+    return json.dumps({
+        "score": "" if raw.score is None else str(raw.score),
+        "upvote_ratio": "",   # not available for comments
+        "num_comments": "",   # not available for comments
+        "communityName": sub if sub.startswith("r/") else f"r/{sub}",
+        "data_type": "comment",
+    })
+
+
 def to_item(raw: RawComment, content: str, collected_at: str, parent_mode: str = "null") -> dict:
     return {
         "content": content,
@@ -122,11 +134,6 @@ def to_item(raw: RawComment, content: str, collected_at: str, parent_mode: str =
         "username": raw.author,
         "external_parent_id": parent_id(raw, parent_mode),
         "domain": "reddit.com",
-        "summary": json.dumps({
-            "platform": "reddit",
-            "communityName": raw.subreddit,
-            "data_type": "comment",
-            "score": raw.score,
-        }),
+        "summary": make_summary(raw),
         "userprofile_url": f"https://www.reddit.com/user/{raw.author}",
     }

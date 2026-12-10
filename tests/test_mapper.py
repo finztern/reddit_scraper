@@ -40,14 +40,14 @@ def test_item_fields():
     assert it["username"] == "Bob_1" and it["title"] == "" and it["domain"] == "reddit.com"
     assert it["url"] == "https://www.reddit.com/r/AskReddit/comments/1y0x7e1/slug/abc123/"
     assert isinstance(it["summary"], str)
-    assert json.loads(it["summary"]) == {"platform": "reddit", "communityName": "AskReddit",
-                                         "data_type": "comment", "score": 3}
+    assert json.loads(it["summary"]) == {"score": "3", "upvote_ratio": "", "num_comments": "",
+                                         "communityName": "r/AskReddit", "data_type": "comment"}
     assert it["external_parent_id"] is None
 
 
 def test_hidden_score_null():
     it = mapper.to_item(_raw(score=None), "hello world", NOW)
-    assert json.loads(it["summary"])["score"] is None
+    assert json.loads(it["summary"])["score"] == ""
 
 
 def test_parent_modes():
@@ -79,3 +79,11 @@ def test_check_item_rejects_bad():
     it["external_parent_id"] = it["external_id"]
     errs = check_item.validate(it)
     assert any("summary" in e for e in errs) and any("parent" in e for e in errs)
+
+
+def test_summary_exorde_format():
+    it = mapper.to_item(_raw(), "hello world", NOW)
+    assert list(json.loads(it["summary"])) == ["score", "upvote_ratio", "num_comments", "communityName", "data_type"]
+    assert check_item.validate(it) == []
+    assert any("external_parent_id is null" in e for e in check_item.validate(it, require_parent=True))
+    assert check_item.validate(mapper.to_item(_raw(), "hello world", NOW, "post"), require_parent=True) == []
