@@ -50,7 +50,7 @@ class Metrics:
             f"pages/s={pages/dt:.2f} {extra}comments/s={g('comments')/dt:.1f} new/s={g('unique')/dt:.1f} "
             f"empty={empty_pct:.0f}% 403={g('http_403')} 429={g('http_429')} err={g('fetch_err')} "
             f"filtered={fl or 0} uc_known={known_pct:.0f}% uc_err={g('uc_err')} "
-            f"sent/s={g('sent')/dt:.1f} store_err={g('store_err')} spooled={g('spooled')} {gauges}"
+            f"res={g('res_ok')}/{g('res_gone')}/{g('res_err')}/{g('res_403')} sent/s={g('sent')/dt:.1f} store_err={g('store_err')} spooled={g('spooled')} {gauges}"
         )
         self._last = now
         self._snap = Counter(self.c)

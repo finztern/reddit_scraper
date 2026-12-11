@@ -25,6 +25,8 @@ class Sender:
         self._unchecked = 0
         self.on_checked = None  # callback(items, fresh_ids) after url-check
         self.keep = 0.8  # EMA: share of items that survive url-check
+        self.res_keep = 1.0  # EMA: share of url-checked items that got a real parent
+        self.resolver = None  # ParentResolver (PARENT_MODE=resolve) or None
         self.seen = seen
         self.m = metrics
         self.checker = checker
@@ -47,7 +49,7 @@ class Sender:
 
     def pending(self) -> int:
         """Items waiting to be sent: url-checked buffer + (not yet checked) * survival rate."""
-        return self._ready.qsize() + int(self._unchecked * self.keep)
+        return self._ready.qsize() + int(self._unchecked * self.keep * self.res_keep)
 
     async def submit(self, item: dict) -> None:
         self._unchecked += 1
@@ -128,8 +130,25 @@ class Sender:
             self.m.inc("uc_known", len(known))
             for i in known:
                 self.seen.confirm(i["external_id"])
+        if self.resolver is not None and fresh:
+            fresh = await self._resolve(fresh)
         for i in fresh:
             await self._ready.put(i)
+
+    async def _resolve(self, items: list[dict]) -> list[dict]:
+        """Real external_parent_id for every item; items without a derivable parent are never sent."""
+        res = await asyncio.gather(*(self.resolver.resolve(i) for i in items))
+        out: list[dict] = []
+        for i, (st, parent) in zip(items, res):
+            if st == "ok":
+                i["external_parent_id"] = parent
+                out.append(i)
+            elif st == "gone":
+                self.seen.confirm(i["external_id"])  # deleted/private/foreign post: do not retry
+            else:
+                self.seen.release(i["external_id"])  # transient failure: may be re-collected
+        self.res_keep = 0.9 * self.res_keep + 0.1 * max(0.05, len(out) / len(items))
+        return out
 
     async def _batch_loop(self) -> None:
         """rate<=0: batch as they come. rate>0: release `rate` items/s in small even slices (smooth output)."""

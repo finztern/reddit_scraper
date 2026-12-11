@@ -21,13 +21,11 @@ class HttpClient:
         self._idx = (self._idx + 1) % len(PROFILES)
         return self.profile
 
-    async def fetch(self, url: str) -> tuple[int, str]:
-        r = await self._s.get(
-            url,
-            impersonate=self.profile,
-            timeout=self._timeout,
-            headers={"Accept-Language": "en-US,en;q=0.9"},
-        )
+    async def fetch(self, url: str, accept: str | None = None) -> tuple[int, str]:
+        h = {"Accept-Language": "en-US,en;q=0.9"}
+        if accept:
+            h["Accept"] = accept
+        r = await self._s.get(url, impersonate=self.profile, timeout=self._timeout, headers=h)
         return r.status_code, r.text
 
     async def close(self) -> None:
@@ -62,9 +60,11 @@ class NodeClient:
         self._idx = (self._idx + 1) % len(self._profiles)
         return self.profile
 
-    async def fetch(self, url: str) -> tuple[int, str, int]:
-        r = await self._s.get(url, impersonate=self.profile, timeout=self._timeout,
-                              headers={"Accept-Language": "en-US,en;q=0.9"})
+    async def fetch(self, url: str, accept: str | None = None) -> tuple[int, str, int]:
+        h = {"Accept-Language": "en-US,en;q=0.9"}
+        if accept:
+            h["Accept"] = accept
+        r = await self._s.get(url, impersonate=self.profile, timeout=self._timeout, headers=h)
         self.last_headers = {k.lower(): v for k, v in r.headers.items()}
         return r.status_code, r.text, len(r.content)
 

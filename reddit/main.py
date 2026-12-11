@@ -18,6 +18,7 @@ from .demand import DemandGate
 from .node_pool import NodePool
 from .pipeline import make_on_page
 from .proxy_list import ProxyList
+from .resolver import build_resolver
 from .runtime import RuntimeConfig
 from .scheduler import Scheduler, TargetPicker
 from .seen_cache import SeenCache
@@ -166,6 +167,11 @@ async def amain() -> None:
         await vpn.start()
     if plist:
         await plist.start()
+    resolver = None
+    if mode == "resolve":
+        resolver = build_resolver(s, m, vpn)
+        sender.resolver = resolver
+        log.info("resolver: %d slots (home=%s, nodes=%d)", len(resolver.slots), s.resolve_interval > 0, s.resolve_nodes)
     sender.start()
     hb = data / "heartbeat"
 
@@ -214,6 +220,8 @@ async def amain() -> None:
             t.cancel()
         await sender.close()
         await checker.close()
+        if resolver:
+            await resolver.close()
         await http.close()
         await save_state()
         if vpn:

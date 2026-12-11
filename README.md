@@ -126,3 +126,10 @@ The list is split into balanced multireddit URLs `r/a+b+c/comments/?limit=100` (
 `config/runtime.yaml` (hot-reload): `chunk_size`, `pages_per_chunk` (1 = first page only, 2 = first + `&after=<last t1>`), `popular_share` (0..1, `null` = autotune).
 Extra pages go through the same node right after the first (2-4 s gap); any 403/429/empty page ends the chain. Log gauge `chunks=subs/chunks`.
 Chunk choice is yield-driven: each chunk's learned fresh/s (passed url-check) x time since its last poll; productive chunks are polled more often, dead ones rarely (`top` gauge = active/total chunks and best rates). Rates are relearned after restart or when the list/`chunk_size` changes.
+
+## Parent resolve (`PARENT_MODE=resolve`, required by Exorde)
+`external_parent_id` = real parent: `t1_<id>` for replies, `t3_<post>` for top-level. Resolved AFTER url-check (only fresh comments), one light request
+per comment: `/svc/shreddit/comment/t1_<id>?depth=0&subredditName=<sub>` with `Accept: text/vnd.reddit.partial+html` (~20 KB). Parent = `parent-permalink`
+if present, else the post (`postId`). The Reddit JS interstitial (`js_challenge`) is solved in `reddit/challenge.py`. Comments without a derivable parent are never sent.
+Throughput ~= slots / interval: home IP `RESOLVE_INTERVAL` (0.5 s = 2/s), plus `RESOLVE_NODES` nodes every `RESOLVE_NODE_INTERVAL` s each.
+Log: `res=ok/gone/err/403`. Check: `docker compose run --rm parser python scripts/check_item.py <items>` (null parent = error).

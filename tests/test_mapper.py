@@ -54,9 +54,9 @@ def test_parent_modes():
     assert mapper.to_item(_raw(), "x", NOW, "null")["external_parent_id"] is None
     assert mapper.to_item(_raw(), "x", NOW, "post")["external_parent_id"] == "t3_1y0x7e1"
     assert mapper.validate_parent_mode("post") == "post"
-    for bad in ("resolve", "foo"):
-        with pytest.raises(ValueError):
-            mapper.validate_parent_mode(bad)
+    assert mapper.validate_parent_mode("resolve") == "resolve"
+    with pytest.raises(ValueError):
+        mapper.validate_parent_mode("foo")
 
 
 def test_text_and_links():

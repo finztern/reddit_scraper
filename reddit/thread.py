@@ -63,3 +63,27 @@ def parse_parents(page: str) -> tuple[dict[str, str], int]:
         if p and p != tid:
             out[tid] = p
     return out, bad
+
+
+def partial_url(fullname: str, sub: str) -> str:
+    """Light single-comment partial (~20 KB; fetch with Accept: text/vnd.reddit.partial+html)."""
+    return f"https://www.reddit.com/svc/shreddit/comment/{fullname}?depth=0&subredditName={sub}"
+
+
+def parent_from_partial(page: str, fullname: str, post_id: str) -> str | None:
+    """Real parent of `fullname`: parent-permalink -> t1_<id>, no parent-permalink -> its post (t3_).
+    None when the comment tag is missing or belongs to another post (never guessed). `depth` is NOT trusted."""
+    for a in parse_tags(page):
+        if a.get("thingId") != fullname:
+            continue
+        post = a.get("postId", "")
+        if post != f"t3_{post_id}":
+            return None
+        pp = a.get("parent-permalink", "")
+        if not pp:
+            return post
+        m = _CID.search(pp)
+        if not m or f"/comments/{post_id}/" not in pp or "t1_" + m.group(1) == fullname:
+            return None
+        return "t1_" + m.group(1)
+    return None

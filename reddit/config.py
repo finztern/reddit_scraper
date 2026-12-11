@@ -87,6 +87,9 @@ class Settings:
     dash_port: int = 8080                # 0 = dashboard off
     target_rate: float = 0.0             # initial value; config/runtime.yaml overrides and hot-reloads
     buffer_seconds: float = 5.0
+    resolve_interval: float = 0.5        # PARENT_MODE=resolve: seconds between requests on the home IP (0 = home IP not used)
+    resolve_nodes: int = 0               # extra resolver slots through this many hub/pipeline nodes
+    resolve_node_interval: float = 30.0  # seconds between requests per node slot
 
 
 class ConfigError(Exception):
@@ -101,7 +104,7 @@ _NODE_KEYS = {  # attr -> type
     "node_popular_share": float, "node_fallback_direct": bool, "node_state_ttl": float, "node_max_per_min": int, "node_profiles": list,
     "max_items_per_sec": float, "max_pages_per_sec": float, "max_gb_per_day": float,
     "urlcheck_concurrency": int, "urlcheck_parallel": int, "urlcheck_retries": int, "target_rate": float, "buffer_seconds": float,
-    "spool_max_age": float, "hot_max": int, "static_floor": float, "pop_probe": float, "pop_sleep_below": float,
+    "spool_max_age": float, "resolve_interval": float, "resolve_nodes": int, "resolve_node_interval": float, "hot_max": int, "static_floor": float, "pop_probe": float, "pop_sleep_below": float,
 }
 
 

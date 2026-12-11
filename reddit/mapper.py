@@ -10,14 +10,12 @@ from urllib.parse import urlparse
 
 from .models import RawComment
 
-PARENT_MODES = ("null", "post")
+PARENT_MODES = ("null", "post", "resolve")
 _BLOCK = {"div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "pre", "table", "tr", "hr"}
 _MEDIA_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4")
 
 
 def validate_parent_mode(mode: str) -> str:
-    if mode == "resolve":
-        raise ValueError("PARENT_MODE=resolve is not implemented in v1")
     if mode not in PARENT_MODES:
         raise ValueError(f"PARENT_MODE must be one of {PARENT_MODES}, got {mode!r}")
     return mode
@@ -107,7 +105,7 @@ def parent_id(raw: RawComment, mode: str) -> str | None:
     if mode == "post":
         pid = raw.post_id
         return f"t3_{pid}" if pid else None
-    return None  # "null": do not invent a parent
+    return None  # "null": do not invent a parent; "resolve": filled later by ParentResolver
 
 
 def make_summary(raw: RawComment) -> str:
