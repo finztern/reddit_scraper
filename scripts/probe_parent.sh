@@ -13,9 +13,10 @@ from reddit.parser import parse
 
 VIA, PACE, N = os.environ["VIA"], float(os.environ["PACE"]), int(os.environ["N"])
 R = "https://www.reddit.com"
-THING = re.compile(r'<div class="[^"]*\bthing\b[^"]*"[^>]*data-type="comment"[^>]*>')
-DATA = re.compile(r'\sdata-([a-z-]+)="([^"]*)"')
-PARENT_HINT = re.compile(r'data-parent[a-z-]*|class="[^"]*\bparent\b|id="parent-')
+from reddit.challenge import solve, is_challenge
+DIV = re.compile(r'<div\b[^>]*>|</div>')
+ATTR = re.compile(r'\sdata-([a-z-]+)="([^"]*)"')
+PARENT_HINT = re.compile(r'data-parent[a-z-]*|id="parent-')
 
 
 async def make():
@@ -29,25 +30,22 @@ async def make():
 
 
 def depth_parents(html):
-    """Parent by nesting: stack of open div depth. Returns {fullname: parent_fullname|None} and tag attrs seen."""
-    res, stack, attrs = {}, [], set()
-    pos = 0
-    ms = list(THING.finditer(html))
-    for i, m in enumerate(ms):
-        d = {k: v for k, v in DATA.findall(m.group(0))}
-        attrs |= set(d)
-        before = html[pos:m.start()]
-        pos = m.end()
-        # crude nesting: count div opens/closes since previous thing
-        if stack:
-            stack[-1][1] += len(re.findall(r"<div\b", before)) - len(re.findall(r"</div>", before))
-        while stack and stack[-1][1] < 0:
-            stack.pop()
-            if stack:
-                stack[-1][1] += stack[-1][1] * 0
-        fn = d.get("fullname", "")
-        res[fn] = stack[-1][0] if stack else None
-        stack.append([fn, 0])
+    """Parent by <div> nesting. -> ({comment: parent comment | None (=top-level, parent is the post)}, attrs seen)."""
+    res, attrs, stack, depth = {}, set(), [], 0
+    for m in DIV.finditer(html):
+        tag = m.group(0)
+        if tag == "</div>":
+            while stack and stack[-1][1] == depth:
+                stack.pop()
+            depth -= 1
+            continue
+        depth += 1
+        if 'data-type="comment"' in tag and "thing" in tag:
+            d = dict(ATTR.findall(tag))
+            attrs |= set(d)
+            fn = d.get("fullname", "")
+            res[fn] = stack[-1][0] if stack else None
+            stack.append((fn, depth))
     return res, attrs
 
 
@@ -57,7 +55,15 @@ async def main():
     async def get(url):
         try:
             r = await asyncio.wait_for(c.fetch(url), 40)
-            return r[0], r[1]
+            st, h = r[0], r[1]
+            if is_challenge(h):                      # JS interstitial: solve once, same session
+                u2 = solve(h, url)
+                if not u2:
+                    return "CHALLENGE?", h
+                await asyncio.sleep(1)
+                r = await asyncio.wait_for(c.fetch(u2), 40)
+                st, h = r[0], r[1]
+            return st, h
         except Exception as e:  # noqa: BLE001
             return f"ERR:{type(e).__name__}", ""
 
@@ -84,7 +90,10 @@ async def main():
             print(f"{label:<10}{str(s):>5}{len(h) // 1024:>6}{len(res):>6}{str(r.fullname in res):>9}"
                   f"{str(bool(PARENT_HINT.search(h))):>12}{nested:>8}  {url[len(R):][:70]}", flush=True)
             if label == "thread" and attrs:
-                print("   data-attrs:", ",".join(sorted(attrs)))
+                print("   data-attrs:", ",".join(sorted(attrs)), "| shreddit-comment:", h.count("<shreddit-comment"))
+            if label == "thread" and nested:
+                k = next(f for f, p in res.items() if p)
+                print(f"   example: {k} parent={res[k]}  top-level={sum(1 for v in res.values() if not v)}")
             await asyncio.sleep(PACE)
     print("\nlegend: cmts = comment blocks on page; has_self = our comment is on the page; nested = comments with a parent derived from nesting")
     print("        ok = 200, KB >> 8, has_self=True, nested>0.  8 KB = stub, 36 KB / 0 cmts = soft-empty. samples: data/samples/parent_*.html")
