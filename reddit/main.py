@@ -33,6 +33,14 @@ log = logging.getLogger("app")
 
 
 async def amain() -> None:
+    try:  # hundreds of node sessions + sockets: the default 1024 fds is not enough
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
+        if soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except (ImportError, ValueError, OSError):
+        pass
     s = config.load()
     logging.basicConfig(level=s.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -42,6 +50,11 @@ async def amain() -> None:
         log.error("config error: %s", e)
         raise SystemExit(2) from e
     mode = mapper.validate_parent_mode(s.parent_mode)
+    try:
+        import resource
+        log.info("open files limit: %d", resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+    except Exception:  # noqa: BLE001
+        pass
     log.info("SOURCE_MODE=%s PARENT_MODE=%s urlcheck_policy=%s endpoints=%d", s.source_mode, mode,
              s.urlcheck_policy, len(s.store_endpoints))
     data = Path(s.data_dir)
