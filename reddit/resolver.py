@@ -117,10 +117,10 @@ def build_resolver(s, metrics, vpn) -> ParentResolver:
     from .http_client import HttpClient, NodeClient
     slots: list[Slot] = []
     if s.resolve_interval > 0:
-        slots.append(Slot(HttpClient(s.connect_timeout, s.read_timeout), s.resolve_interval, "home"))
+        slots.append(Slot(HttpClient(min(s.connect_timeout, 5.0), s.resolve_timeout), s.resolve_interval, "home"))
     if s.resolve_nodes > 0 and vpn is not None:
         for _, name, port in vpn.node_ports()[: s.resolve_nodes]:
-            slots.append(Slot(NodeClient(port, s.node_profiles, s.connect_timeout, s.read_timeout),
+            slots.append(Slot(NodeClient(port, s.node_profiles, min(s.connect_timeout, 5.0), s.resolve_timeout),
                               s.resolve_node_interval, str(name)[:20]))
     if not slots:
         log.warning("resolver has no slots: RESOLVE_INTERVAL=0 and no nodes -> nothing will be sent")
