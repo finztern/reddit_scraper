@@ -6,6 +6,8 @@ import itertools
 import json
 import logging
 import time
+from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -39,6 +41,9 @@ class Sender:
         self._spool = Path(s.data_dir) / "spool"
         self._spool.mkdir(parents=True, exist_ok=True)
         self._seq = 0
+        self._age_chk: deque[float] = deque(maxlen=600)  # seconds since created_at when url-check finished
+        self._age_snd: deque[float] = deque(maxlen=600)  # ... when the batch was accepted by the collector
+        metrics.gauges["age"] = self._age_gauge
         self._fails = 0
         self._open_until = 0.0
         self._tasks: list[asyncio.Task] = []
@@ -46,6 +51,24 @@ class Sender:
         metrics.gauges["q"] = lambda: (f"in={self._in.qsize()} chk={self._cbatches.qsize()}/{self._cbatches.maxsize} "
                                        f"rdy={self._ready.qsize()} snd={self._batches.qsize()}/{self._batches.maxsize}")
         metrics.gauges["queue"] = lambda: self._in.qsize() + self._ready.qsize() + (self._batches.qsize() + self._cbatches.qsize()) * s.batch_max
+
+    @staticmethod
+    def _note_age(dst: deque, items: list[dict]) -> None:
+        now = time.time()
+        for i in items:
+            try:
+                t = datetime.strptime(i["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+            except (KeyError, ValueError):
+                continue
+            dst.append(max(0.0, now - t))
+
+    def _age_gauge(self) -> str:
+        def q(d: deque, p: float) -> str:
+            if not d:
+                return "-"
+            v = sorted(d)
+            return f"{v[min(len(v) - 1, int(p * len(v)))]:.0f}"
+        return f"chk={q(self._age_chk, .5)}/{q(self._age_chk, .9)} snd={q(self._age_snd, .5)}/{q(self._age_snd, .9)}"
 
     def pending(self) -> int:
         """Items waiting to be sent: url-checked buffer + (not yet checked) * survival rate."""
@@ -130,6 +153,7 @@ class Sender:
             self.m.inc("uc_known", len(known))
             for i in known:
                 self.seen.confirm(i["external_id"])
+        self._note_age(self._age_chk, fresh)
         if self.resolver is not None and fresh:
             fresh = await self._resolve(fresh)
         for i in fresh:
@@ -210,6 +234,7 @@ class Sender:
         if await self._post(batch):
             self._fails = 0
             self.m.inc("sent", len(batch))
+            self._note_age(self._age_snd, batch)
             for i in batch:
                 self.seen.confirm(i["external_id"])
             return
