@@ -87,6 +87,7 @@ class ParentResolver:
             except Exception as e:  # noqa: BLE001
                 self.m.inc("res_err")
                 self.m.warn("res_exc", f"resolver fetch error: {type(e).__name__} ({slot.name})", 30)
+                slot.hurt()  # dead/slow node: rest (30 s, doubling up to 5 min) instead of burning a request every interval
                 continue
             if st == 200:
                 slot.healthy()

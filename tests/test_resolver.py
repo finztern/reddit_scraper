@@ -60,3 +60,21 @@ def test_403_cools_slot_and_error_state():
         out = await asyncio.wait_for(r.resolve(ITEM), 2)
         assert out == ("err", None) and m.c["res_403"] == 1 and s.cool_until > 0 and not s.warmed
     asyncio.run(go())
+
+
+def test_exception_rests_slot_and_retries_other():
+    async def go():
+        class Boom:
+            async def fetch(self, url, accept=None):
+                raise TimeoutError("x")
+
+            async def close(self):
+                pass
+
+        m = Metrics()
+        bad, good = Slot(Boom(), 0.0, "bad"), Slot(FakeClient([(200, tag("c2"))]), 0.0, "good")
+        good.at = 1e12 if False else 0.0
+        r = ParentResolver([bad, good], m)
+        out = await asyncio.wait_for(r.resolve(ITEM), 2)
+        assert out == ("ok", "t3_p1") and bad.cool_until > 0 and m.c["res_err"] == 1
+    asyncio.run(go())
