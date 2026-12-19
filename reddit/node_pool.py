@@ -326,6 +326,9 @@ class NodePool:
         if n.account and not await self._verify_account(n):
             return
         while not self.stop.is_set() and not n.dead:
+            if n.account and not self.book.is_active(n.account):  # disabled elsewhere (e.g. by the resolver)
+                n.dead = True
+                break
             if self.budget and self.budget.blocked():
                 self.m.warn("gb_cap", "nodepool: MAX_GB_PER_DAY reached, paused", 60)
                 await self._sleep(30)

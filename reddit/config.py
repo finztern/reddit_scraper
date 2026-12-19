@@ -91,6 +91,7 @@ class Settings:
     resolve_nodes: int = 0               # extra resolver slots through this many hub/pipeline nodes
     resolve_node_interval: float = 30.0  # seconds between requests per node slot
     accounts: str = "auto"               # ACCOUNTS: auto = use every data/cookies/<account>.json (own node each); off = ignore
+    resolve_account_interval: float = 3.0  # resolver: sec between requests per ACCOUNT slot (own node + cookies); 0 = off
     resolve_timeout: float = 6.0         # resolver read timeout (the partial is ~20 KB); a stuck node must not hold a comment for 15 s
 
 
@@ -106,7 +107,7 @@ _NODE_KEYS = {  # attr -> type
     "node_popular_share": float, "node_fallback_direct": bool, "node_state_ttl": float, "node_max_per_min": int, "node_profiles": list,
     "max_items_per_sec": float, "max_pages_per_sec": float, "max_gb_per_day": float,
     "urlcheck_concurrency": int, "urlcheck_parallel": int, "urlcheck_retries": int, "target_rate": float, "buffer_seconds": float,
-    "spool_max_age": float, "resolve_interval": float, "resolve_nodes": int, "resolve_node_interval": float, "resolve_timeout": float, "hot_max": int, "static_floor": float, "pop_probe": float, "pop_sleep_below": float,
+    "spool_max_age": float, "resolve_interval": float, "resolve_nodes": int, "resolve_node_interval": float, "resolve_account_interval": float, "resolve_timeout": float, "hot_max": int, "static_floor": float, "pop_probe": float, "pop_sleep_below": float,
 }
 
 

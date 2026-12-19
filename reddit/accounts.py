@@ -62,6 +62,10 @@ class AccountBook:
             pass
         return True
 
+    def is_active(self, name: str) -> bool:
+        """Cheap in-memory check (one stat only for disabled accounts)."""
+        return not self._is_disabled(name)
+
     def active(self) -> list[str]:
         return [n for n in self.names() if not self._is_disabled(n)]
 

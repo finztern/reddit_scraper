@@ -192,7 +192,7 @@ async def amain() -> None:
         await plist.start()
     resolver = None
     if mode == "resolve":
-        resolver = build_resolver(s, m, vpn)
+        resolver = build_resolver(s, m, vpn, book, cookies, plist or vpn)
         sender.resolver = resolver
         log.info("resolver: %d slots (home=%s, nodes=%d)", len(resolver.slots), s.resolve_interval > 0, s.resolve_nodes)
     sender.start()

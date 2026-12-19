@@ -22,8 +22,10 @@ _URL = re.compile(r"/r/([^/]+)/comments/([0-9a-z]+)/")
 
 
 class Slot:
-    def __init__(self, client, interval: float, name: str) -> None:
+    def __init__(self, client, interval: float, name: str, account: str | None = None, book=None) -> None:
         self.client, self.iv, self.name = client, interval, name
+        self.account, self.book = account, book   # account slot: same node + cookies as the account's listing worker
+        self.streak = 0                            # consecutive 403s
         self.at = 0.0            # next free time (reservation)
         self.cool_until = 0.0
         self.backoff = 30.0
@@ -36,6 +38,16 @@ class Slot:
 
     def healthy(self) -> None:
         self.backoff = 30.0
+        self.streak = 0
+
+    def usable(self) -> bool:
+        return self.book is None or self.book.is_active(self.account)
+
+    def note_403(self, limit: int = 8) -> None:
+        """Account slot: `limit` 403s in a row = account problem -> switch the account off."""
+        self.streak += 1
+        if self.account and self.book is not None and self.streak >= limit:
+            self.book.disable(self.account, f"resolver HTTP 403 x{limit}")
 
     async def _fetch(self, url: str, accept: str | None) -> tuple[int, str]:
         r = await self.client.fetch(url, accept)
@@ -61,9 +73,12 @@ class ParentResolver:
     def __init__(self, slots: list[Slot], metrics, tries: int = 2) -> None:
         self.slots, self.m, self.tries = slots, metrics, tries
 
-    async def _reserve(self) -> Slot:
+    async def _reserve(self) -> Slot | None:
+        live = [s for s in self.slots if s.usable()]
+        if not live:
+            return None
         now = time.monotonic()
-        slot = min(self.slots, key=lambda s: max(s.at, s.cool_until))
+        slot = min(live, key=lambda s: max(s.at, s.cool_until))
         t = max(now, slot.at, slot.cool_until)
         slot.at = t + slot.iv * random.uniform(0.8, 1.2)
         if t > now:
@@ -80,6 +95,10 @@ class ParentResolver:
         url, warm = partial_url(fn, sub), f"https://www.reddit.com/r/{sub}/comments/{post}/"
         for _ in range(self.tries):
             slot = await self._reserve()
+            if slot is None:  # every slot belongs to a disabled account
+                self.m.warn("res_noslot", "resolver: no usable slots (accounts disabled)", 60)
+                await asyncio.sleep(1)
+                continue
             try:
                 st, text = await slot.get(url, warm)
             except asyncio.CancelledError:
@@ -99,6 +118,8 @@ class ParentResolver:
                 return "gone", None
             if st in (403, 429):
                 self.m.inc("res_403" if st == 403 else "res_429")
+                if st == 403:
+                    slot.note_403()
                 self.m.warn("res_http", f"resolver HTTP {st} ({slot.name}): slot rests {slot.backoff:.0f}s", 30)
                 slot.hurt()
             else:
@@ -113,11 +134,20 @@ class ParentResolver:
                 pass
 
 
-def build_resolver(s, metrics, vpn) -> ParentResolver:
+def build_resolver(s, metrics, vpn, book=None, cookies=None, nodes_src=None) -> ParentResolver:
     from .http_client import HttpClient, NodeClient
     slots: list[Slot] = []
-    if s.resolve_interval > 0:
-        slots.append(Slot(HttpClient(min(s.connect_timeout, 5.0), s.resolve_timeout), s.resolve_interval, "home"))
+    src = nodes_src if nodes_src is not None else vpn
+    if book is not None and src is not None and s.resolve_account_interval > 0 and book.names():
+        ports = {k: (name, port) for k, name, port in src.node_ports()}
+        book.assign(list(ports))   # same order/idempotent as NodePool: bindings exist before the pool starts
+        for acc in book.active():
+            hit = ports.get(book.node_of(acc) or "")
+            if hit:   # the account's own node, session and cookies: the same identity as its listing worker
+                slots.append(Slot(NodeClient(hit[1], s.node_profiles[:1], min(s.connect_timeout, 5.0), s.resolve_timeout,
+                                             book.cookies(acc)), s.resolve_account_interval, acc[:20], acc, book))
+    if s.resolve_interval > 0 and not slots:   # anonymous home IP only when there are no account slots
+        slots.append(Slot(HttpClient(min(s.connect_timeout, 5.0), s.resolve_timeout, cookies), s.resolve_interval, "home"))
     if s.resolve_nodes > 0 and vpn is not None:
         for _, name, port in vpn.node_ports()[: s.resolve_nodes]:
             slots.append(Slot(NodeClient(port, s.node_profiles, min(s.connect_timeout, 5.0), s.resolve_timeout),
