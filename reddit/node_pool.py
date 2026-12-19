@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from .accounts import AccountBook
 from .autotune import AutoTuner, Window
 from .chunks import last_t1, page_url, worth_next
 from .demand import NO_TICKET, Ticket
@@ -88,6 +89,8 @@ class NodeState:
         self.errs = 0
         self.warm = False        # session got at least one good page
         self.quarantined = False
+        self.account: str | None = None  # accounts mode: the account bound to this node
+        self.dead = False                # account disabled: worker ends
         self.hist: deque[float] = deque()  # start times of the last requests (per-minute ceiling)
 
     @property
@@ -99,7 +102,8 @@ class NodePool:
     def __init__(self, s, vpn, metrics, on_page: Callable[..., Awaitable[int]], picker: TargetPicker,
                  tuner: AutoTuner, budget: TrafficBudget | None = None, gate: PageGate | None = None, demand=None,
                  client_factory: Callable[[int, list[str]], object] | None = None,
-                 state_path: str | Path | None = None) -> None:
+                 state_path: str | Path | None = None, book: AccountBook | None = None) -> None:
+        self.book = book
         self.s, self.vpn, self.m, self.on_page, self.picker = s, vpn, metrics, on_page, picker
         self.tuner, self.budget, self.gate, self.demand = tuner, budget, gate, demand
         self._factory = client_factory or (lambda port, prof: NodeClient(port, prof, s.connect_timeout, s.read_timeout))
@@ -114,6 +118,7 @@ class NodePool:
         self._last_scan = 0.0
         self._bg: list[asyncio.Task] = []
         metrics.gauges["nodes"] = lambda: f"{self.good_count()}/{len(self.nodes)}"
+        metrics.gauges["accounts"] = lambda: f"{len(self.book.active())}/{len(self.book.names())}" if self.book else "-"
         metrics.gauges["gb_day"] = lambda: f"{self.budget.used_gb():.1f}" if self.budget else "0"
         metrics.gauges["iv"] = lambda: f"{self.median_interval():.1f}"
         metrics.gauges["pop"] = lambda: f"{self.tuner.share:.2f}"
@@ -134,6 +139,43 @@ class NodePool:
         while n.hist and now - n.hist[0] >= 60.0:
             n.hist.popleft()
         return 60.0 - (now - n.hist[0]) if len(n.hist) >= cap else 0.0
+
+    # ---- accounts mode: every account with cookies polls through its own node ----
+    def accounts_mode(self) -> bool:
+        return self.book is not None and bool(self.book.names())
+
+    def _start_accounts(self) -> None:
+        self.sync_nodes()
+        for key, acc in self.book.assign(list(self.nodes)).items():
+            n = self.nodes[key]
+            if n.active and n.account == acc:
+                continue
+            if n.active:
+                self._drop(n)
+            n.account, n.dead = acc, False
+            client = self._factory(n.port, self.s.node_profiles)
+            if hasattr(client, "set_cookies"):
+                client.set_cookies(self.book.cookies(acc))
+            self._start(n, self._st(n).get("profile") or self.s.node_profiles[0], client=client)
+            log.info("nodepool: account %s -> node %s", acc, n.name)
+
+    def _disable_account(self, n: NodeState, reason: str) -> None:
+        self.book.disable(n.account, reason)
+        self.m.inc("account_disabled")
+        n.dead = True
+
+    async def _verify_account(self, n: NodeState) -> bool:
+        """Logged out (200 without a username) -> disable. Network errors / other codes: keep."""
+        try:
+            status, text, _ = await n.client.fetch("https://www.reddit.com/api/me.json")
+            if status == 200 and not ((json.loads(text) or {}).get("data") or {}).get("name"):
+                self._disable_account(n, "logged out (me.json has no name)")
+                return False
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            pass
+        return True
 
     def good_count(self) -> int:
         return sum(1 for n in self.nodes.values() if n.active and not n.quarantined)
@@ -281,7 +323,9 @@ class NodePool:
             n.warm = False
             self._st(n).update(q_until=0.0, q_end=self._wall())
         await self._sleep(random.uniform(0, self._interval(n)))  # spread the start
-        while not self.stop.is_set():
+        if n.account and not await self._verify_account(n):
+            return
+        while not self.stop.is_set() and not n.dead:
             if self.budget and self.budget.blocked():
                 self.m.warn("gb_cap", "nodepool: MAX_GB_PER_DAY reached, paused", 60)
                 await self._sleep(30)
@@ -360,6 +404,9 @@ class NodePool:
             else:
                 m.inc("pages_cold403")
             if n.bad_streak >= 4:
+                if n.account:  # account problem, not a node problem: switch the account off
+                    self._disable_account(n, "HTTP 403 x4")
+                    return
                 await self._quarantine(n)
                 return
             # TLS profile stays constant per node (a fingerprint that flips mid-session looks unnatural)
@@ -435,6 +482,10 @@ class NodePool:
                 pass
             if self.stop.is_set():
                 return
+            if self.accounts_mode():
+                self._rescan.clear()
+                self._start_accounts()
+                continue
             age = time.monotonic() - self._last_scan
             good = self.good_count()
             if good == 0:
@@ -483,7 +534,12 @@ class NodePool:
     async def run(self) -> None:
         self.sync_nodes()
         self._rescan.clear()  # startup xray restart already fired nodes_changed
-        todo = self._plan(list(self.nodes.values()), self.s.node_state_ttl)
+        if self.accounts_mode():
+            self._start_accounts()
+            log.info("nodepool: accounts mode, %d active accounts", len(self.book.active()))
+            todo = []
+        else:
+            todo = self._plan(list(self.nodes.values()), self.s.node_state_ttl)
         log.info("nodepool: restored %d nodes from state, scanning %d", self.good_count() + sum(1 for n in self.nodes.values() if n.active and n.quarantined), len(todo))
         await self.scan(todo)
         self._bg = [asyncio.create_task(self._tune_loop()), asyncio.create_task(self._rescan_loop())]

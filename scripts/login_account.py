@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from reddit import session_store as ss  # noqa: E402
+from reddit.accounts import AccountBook  # noqa: E402
 
 BASE = "https://www.reddit.com"
 USER_SEL = 'input[name="username"], #login-username'
@@ -40,6 +41,24 @@ def prefill(page, creds: dict) -> None:
         print(f"[!] autofill failed ({type(e).__name__}): finish the login in the window yourself")
 
 
+def node_proxy(a) -> str:
+    """Bind the account to a free alive hub node (same binding the parser uses) -> its SOCKS url; '' if no hub file."""
+    import json
+    try:
+        nodes = json.loads(Path(a.nodes_file).read_text())["nodes"]
+    except (OSError, ValueError, KeyError):
+        print(f"[i] {a.nodes_file} not found: browser goes direct; the parser binds a node on its first run")
+        return ""
+    alive = sorted((n for n in nodes if n.get("alive")), key=lambda n: n.get("latency_ms") or 1e9)
+    key = AccountBook(a.data).bind(a.account, [n["key"] for n in alive])
+    port = next((n["port"] for n in alive if n["key"] == key), None)
+    if not port:
+        print("[!] no free alive node: browser goes direct")
+        return ""
+    print(f"[i] {a.account} bound to node {key} (socks5 127.0.0.1:{port})")
+    return f"socks5://127.0.0.1:{port}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("account")
@@ -47,16 +66,17 @@ def main() -> int:
     ap.add_argument("--creds", default="config/accounts_creds.yaml")
     ap.add_argument("--register", action="store_true",
                     help="open /register: you create the account entirely by hand, the session is saved once you are in")
-    ap.add_argument("--proxy", default="", help="optional proxy for the browser, e.g. socks5://127.0.0.1:21000")
+    ap.add_argument("--nodes-file", default="hub/data/nodes.json",
+                    help="xray-hub nodes.json: the account is bound to its own alive node and the browser uses that node")
+    ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--timeout", type=float, default=600.0)
     a = ap.parse_args()
-    creds = {"proxy": a.proxy} if a.register else ss.load_creds(a.creds, a.account)
-    if a.register and not a.proxy:
-        creds = {}
+    creds = {} if a.register else ss.load_creds(a.creds, a.account)
+    proxy = a.proxy or creds.get("proxy") or node_proxy(a)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
-        kw = {"proxy": {"server": creds["proxy"]}} if creds.get("proxy") else {}
+        kw = {"proxy": {"server": proxy}} if proxy else {}
         browser = pw.chromium.launch(headless=a.headless, **kw)
         sp = ss.state_path(a.data, a.account)
         ctx = browser.new_context(storage_state=str(sp) if sp.is_file() else None, locale="en-US")

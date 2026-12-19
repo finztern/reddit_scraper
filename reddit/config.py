@@ -90,7 +90,7 @@ class Settings:
     resolve_interval: float = 0.5        # PARENT_MODE=resolve: seconds between requests on the home IP (0 = home IP not used)
     resolve_nodes: int = 0               # extra resolver slots through this many hub/pipeline nodes
     resolve_node_interval: float = 30.0  # seconds between requests per node slot
-    auth_account: str = ""               # AUTH_ACCOUNT: use data/cookies/<account>.json (see scripts/login_account.py)
+    accounts: str = "auto"               # ACCOUNTS: auto = use every data/cookies/<account>.json (own node each); off = ignore
     resolve_timeout: float = 6.0         # resolver read timeout (the partial is ~20 KB); a stuck node must not hold a comment for 15 s
 
 
@@ -188,7 +188,7 @@ def load() -> Settings:
     s.vpn_test_interval = float(e("VPN_TEST_INTERVAL", s.vpn_test_interval))
     s.vpn_sub_refresh = float(e("VPN_SUB_REFRESH", s.vpn_sub_refresh))
     s.data_dir = e("DATA_DIR", s.data_dir)
-    s.auth_account = e("AUTH_ACCOUNT", s.auth_account)
+    s.accounts = e("ACCOUNTS", s.accounts).lower()
     s.dash_host = e("DASH_HOST", s.dash_host)
     s.dash_port = int(e("DASH_PORT", s.dash_port))
     for attr, typ in _NODE_KEYS.items():

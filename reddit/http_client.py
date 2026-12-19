@@ -55,6 +55,12 @@ class NodeClient:
     def profile(self) -> str:
         return self._profiles[self._idx]
 
+    def set_cookies(self, cookies: dict[str, str]) -> None:
+        """Account session for this node; kept across reset()."""
+        self._cookies = dict(cookies) or None
+        if cookies:
+            self._s.cookies.update(cookies)
+
     def set_profile(self, name: str) -> None:
         if name in self._profiles:
             self._idx = self._profiles.index(name)

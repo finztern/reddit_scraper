@@ -134,15 +134,19 @@ if present, else the post (`postId`). The Reddit JS interstitial (`js_challenge`
 Throughput ~= slots / interval: home IP `RESOLVE_INTERVAL` (0.5 s = 2/s), plus `RESOLVE_NODES` nodes every `RESOLVE_NODE_INTERVAL` s each.
 Log: `res=ok/gone/err/403`. Check: `docker compose run --rm parser python scripts/check_item.py <items>` (null parent = error).
 
-## Logged-in session (existing accounts)
-Create the account yourself, then let the tooling do the login. Playwright lives in a separate host venv (not in the image):
+## Accounts (auto, own node each)
+Every `data/cookies/<account>.json` is picked up automatically (`ACCOUNTS=auto`, `off` = ignore). In nodes/proxy mode each account polls
+only through its OWN node (sticky binding in `data/accounts_state.json`, first free alive node; accounts > nodes = extra accounts wait).
+New cookie files are picked up within ~60 s without restart. An account is disabled on HTTP 403 x4 or when `/api/me.json` shows it logged out
+(log `account X DISABLED`, gauge `accounts=active/total`); a fresh login (newer cookie file) enables it again. Direct mode: first active account.
+Playwright lives in a host venv (not in the image):
 ```
 python3 -m venv venv && venv/bin/pip install -r requirements-refresh.txt && venv/bin/playwright install --with-deps chromium
-cp config/accounts_creds.example.yaml config/accounts_creds.yaml      # git-ignored: username/password
-venv/bin/python scripts/login_account.py account_1                    # fills the form; you only do captcha/2FA
-echo AUTH_ACCOUNT=account_1 >> .env && docker compose up -d --build   # log: "auth: account=... cookies=N"
-venv/bin/python scripts/refresh_session.py account_1                  # cron every few hours; exit 1 = logged out
+venv/bin/python scripts/login_account.py account_1 --register   # new account, all steps by hand
+cp config/accounts_creds.example.yaml config/accounts_creds.yaml # existing account: username/password autofilled (git-ignored)
+venv/bin/python scripts/login_account.py account_1              # you only do captcha/2FA
+venv/bin/python scripts/refresh_session.py account_1 account_2   # cron every few hours; exit 1 = logged out
 ```
-Cookies: `data/cookies/<account>.json` (0600), session: `data/storage_state/`. Restart the parser after a refresh to pick up new cookies.
-New account, registered fully by hand: `venv/bin/python scripts/login_account.py account_1 --register [--proxy socks5://127.0.0.1:21000]`
-opens reddit.com/register, you do every step yourself; once you are logged in the cookies are saved (nothing is autofilled, no creds file needed).
+`login_account.py` binds the account to a free alive node from `hub/data/nodes.json` and opens the browser through it (same exit IP as the parser later);
+`--proxy` overrides. Throughput per account = 1 request / `NODE_INTERVAL`s: lower `NODE_INTERVAL`/`NODE_INTERVAL_MIN` and raise `NODE_MAX_PER_MIN` if you have few accounts.
+Cookies: `data/cookies/` (0600), session: `data/storage_state/`.
