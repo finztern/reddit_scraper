@@ -4,6 +4,7 @@ You only solve captcha / 2FA if Reddit shows them. On success cookies go to data
 Needs the refresh venv (Playwright is NOT in the parser image):
   python3 -m venv venv && venv/bin/pip install -r requirements-refresh.txt && venv/bin/playwright install --with-deps chromium
 Run:  venv/bin/python scripts/login_account.py account_1 [--headless] [--timeout 600]
+New account, all by hand: venv/bin/python scripts/login_account.py account_1 --register [--proxy socks5://...]
 """
 from __future__ import annotations
 
@@ -44,10 +45,15 @@ def main() -> int:
     ap.add_argument("account")
     ap.add_argument("--data", default="data")
     ap.add_argument("--creds", default="config/accounts_creds.yaml")
+    ap.add_argument("--register", action="store_true",
+                    help="open /register: you create the account entirely by hand, the session is saved once you are in")
+    ap.add_argument("--proxy", default="", help="optional proxy for the browser, e.g. socks5://127.0.0.1:21000")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--timeout", type=float, default=600.0)
     a = ap.parse_args()
-    creds = ss.load_creds(a.creds, a.account)
+    creds = {"proxy": a.proxy} if a.register else ss.load_creds(a.creds, a.account)
+    if a.register and not a.proxy:
+        creds = {}
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         kw = {"proxy": {"server": creds["proxy"]}} if creds.get("proxy") else {}
@@ -56,7 +62,11 @@ def main() -> int:
         ctx = browser.new_context(storage_state=str(sp) if sp.is_file() else None, locale="en-US")
         page = ctx.new_page()
         if not logged_in(page):
-            prefill(page, creds)
+            if a.register:
+                page.goto(f"{BASE}/register", timeout=45000, wait_until="domcontentloaded")
+                print("register by hand in the window (nothing is filled for you)")
+            else:
+                prefill(page, creds)
         print("waiting for login (captcha / 2FA by hand if shown)...")
         end, name = time.monotonic() + a.timeout, ""
         while time.monotonic() < end:

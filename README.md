@@ -144,3 +144,5 @@ echo AUTH_ACCOUNT=account_1 >> .env && docker compose up -d --build   # log: "au
 venv/bin/python scripts/refresh_session.py account_1                  # cron every few hours; exit 1 = logged out
 ```
 Cookies: `data/cookies/<account>.json` (0600), session: `data/storage_state/`. Restart the parser after a refresh to pick up new cookies.
+New account, registered fully by hand: `venv/bin/python scripts/login_account.py account_1 --register [--proxy socks5://127.0.0.1:21000]`
+opens reddit.com/register, you do every step yourself; once you are logged in the cookies are saved (nothing is autofilled, no creds file needed).
