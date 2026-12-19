@@ -8,10 +8,11 @@ PROFILES = ["chrome", "chrome131", "chrome124", "chrome120"]
 
 
 class HttpClient:
-    def __init__(self, connect_timeout: float = 10.0, read_timeout: float = 15.0) -> None:
+    def __init__(self, connect_timeout: float = 10.0, read_timeout: float = 15.0,
+                 cookies: dict[str, str] | None = None) -> None:
         self._timeout = (connect_timeout, read_timeout)
         self._idx = 0
-        self._s = AsyncSession(curl_options={CurlOpt.IPRESOLVE: 1})
+        self._s = AsyncSession(curl_options={CurlOpt.IPRESOLVE: 1}, cookies=cookies or None)
 
     @property
     def profile(self) -> str:
@@ -35,8 +36,10 @@ class HttpClient:
 class NodeClient:
     """One long-lived session through a SOCKS node (cookies persist). Recreated only by reset()."""
 
-    def __init__(self, port: int | str, profiles: list[str], connect_timeout: float = 10.0, read_timeout: float = 15.0) -> None:
+    def __init__(self, port: int | str, profiles: list[str], connect_timeout: float = 10.0, read_timeout: float = 15.0,
+                 cookies: dict[str, str] | None = None) -> None:
         self.port = port
+        self._cookies = cookies or None
         self._profiles = list(profiles) or ["chrome"]
         self._idx = 0
         self._timeout = (connect_timeout, read_timeout)
@@ -46,7 +49,7 @@ class NodeClient:
 
     def _new(self) -> AsyncSession:
         url = self.port if isinstance(self.port, str) else f"socks5h://127.0.0.1:{self.port}"  # str = full proxy URL
-        return AsyncSession(proxies={"http": url, "https": url}, curl_options={CurlOpt.IPRESOLVE: 1})
+        return AsyncSession(proxies={"http": url, "https": url}, curl_options={CurlOpt.IPRESOLVE: 1}, cookies=self._cookies)
 
     @property
     def profile(self) -> str:

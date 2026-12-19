@@ -1,0 +1,6 @@
+# Copy to config/accounts_creds.yaml (git-ignored). Existing accounts only.
+accounts:
+  account_1:
+    username: YOUR_REDDIT_NAME
+    password: YOUR_PASSWORD
+    # proxy: socks5://127.0.0.1:21000   # optional, same exit IP as the parser uses

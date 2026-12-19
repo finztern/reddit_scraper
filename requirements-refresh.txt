@@ -1,0 +1,3 @@
+# Only for scripts/login_account.py and scripts/refresh_session.py (host venv, NOT the parser image).
+playwright>=1.40
+pyyaml>=6.0

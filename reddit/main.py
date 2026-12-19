@@ -7,10 +7,10 @@ import os
 import signal
 from pathlib import Path
 
-from . import config, mapper
+from . import config, mapper, session_store
 from .autotune import AutoTuner
 from .chunks import ChunkPlan
-from .http_client import HttpClient
+from .http_client import HttpClient, NodeClient
 from .limits import PageGate, TokenBucket, TrafficBudget
 from .metrics import Metrics
 from .dashboard import Sampler, serve as serve_dashboard
@@ -127,7 +127,11 @@ async def amain() -> None:
         sender.on_checked = tracker.checked
     on_page = make_on_page(s, m, seen, sender, mode, bucket, demand, picker, tracker)
 
-    http = HttpClient(s.connect_timeout, s.read_timeout)
+    cookies: dict[str, str] = {}
+    if s.auth_account:
+        cookies = session_store.load(session_store.cookie_path(s.data_dir, s.auth_account))
+        log.info("auth: account=%s cookies=%d%s", s.auth_account, len(cookies), "" if cookies else " (MISSING: run scripts/login_account.py)")
+    http = HttpClient(s.connect_timeout, s.read_timeout, cookies)
     scheds: list[Scheduler] = []
     pool: NodePool | None = None
     if pool_mode:
@@ -137,7 +141,9 @@ async def amain() -> None:
         budget = TrafficBudget(s.max_gb_per_day, data / "traffic.json")
         gate = PageGate(s.max_pages_per_sec) if s.max_pages_per_sec > 0 else None
         pool = NodePool(s, src, m, on_page, picker, tuner, budget, gate, demand,
-                        state_path=data / "nodes_state.json")
+                        state_path=data / "nodes_state.json",
+                        client_factory=(lambda port, prof: NodeClient(port, prof, s.connect_timeout, s.read_timeout, cookies))
+                        if cookies else None)
         src.on_nodes_changed = pool.nodes_changed
         log.info("nodes mode: interval=%.1fs autotune=%s popular_share=%.2f include_direct=%s limits: items=%s pages=%s gb=%s",
                  tuner.interval, s.node_autotune, tuner.share, s.node_include_direct,

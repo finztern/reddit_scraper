@@ -12,3 +12,7 @@ config/proxys.txt
 proxys.txt
 hub/data/*
 !hub/data/.gitkeep
+config/accounts_creds.yaml
+credentials/
+storage_state/
+venv/

@@ -133,3 +133,14 @@ per comment: `/svc/shreddit/comment/t1_<id>?depth=0&subredditName=<sub>` with `A
 if present, else the post (`postId`). The Reddit JS interstitial (`js_challenge`) is solved in `reddit/challenge.py`. Comments without a derivable parent are never sent.
 Throughput ~= slots / interval: home IP `RESOLVE_INTERVAL` (0.5 s = 2/s), plus `RESOLVE_NODES` nodes every `RESOLVE_NODE_INTERVAL` s each.
 Log: `res=ok/gone/err/403`. Check: `docker compose run --rm parser python scripts/check_item.py <items>` (null parent = error).
+
+## Logged-in session (existing accounts)
+Create the account yourself, then let the tooling do the login. Playwright lives in a separate host venv (not in the image):
+```
+python3 -m venv venv && venv/bin/pip install -r requirements-refresh.txt && venv/bin/playwright install --with-deps chromium
+cp config/accounts_creds.example.yaml config/accounts_creds.yaml      # git-ignored: username/password
+venv/bin/python scripts/login_account.py account_1                    # fills the form; you only do captcha/2FA
+echo AUTH_ACCOUNT=account_1 >> .env && docker compose up -d --build   # log: "auth: account=... cookies=N"
+venv/bin/python scripts/refresh_session.py account_1                  # cron every few hours; exit 1 = logged out
+```
+Cookies: `data/cookies/<account>.json` (0600), session: `data/storage_state/`. Restart the parser after a refresh to pick up new cookies.
