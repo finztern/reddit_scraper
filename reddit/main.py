@@ -194,7 +194,8 @@ async def amain() -> None:
     if mode == "resolve":
         resolver = build_resolver(s, m, vpn, book, cookies, plist or vpn)
         sender.resolver = resolver
-        log.info("resolver: %d slots (home=%s, nodes=%d)", len(resolver.slots), s.resolve_interval > 0, s.resolve_nodes)
+        log.info("resolver: %d slots (account slots=%d, home slots=%d)", len(resolver.slots),
+                 sum(1 for x in resolver.slots if x.account), sum(1 for x in resolver.slots if x.name == "home"))
     sender.start()
     hb = data / "heartbeat"
 

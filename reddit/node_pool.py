@@ -322,7 +322,7 @@ class NodePool:
             n.quarantined = False
             n.warm = False
             self._st(n).update(q_until=0.0, q_end=self._wall())
-        await self._sleep(random.uniform(0, self._interval(n)))  # spread the start
+        await self._sleep(random.uniform(0, 5.0 if n.account else self._interval(n)))  # spread the start (accounts are few: start fast)
         if n.account and not await self._verify_account(n):
             return
         while not self.stop.is_set() and not n.dead:
