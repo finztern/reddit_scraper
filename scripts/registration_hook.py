@@ -9,13 +9,9 @@ scripts/registration_hook.py — ТВОЯ логика автоматическ�
   * каждые ~3 с проверяют, залогинен ли аккаунт; как только вход обнаружен — сохраняют cookies
     и storage_state, включают слот, обновляют credentials/<account>.json (status=logged_in).
 
-Встроенная часть: адрес ящика с mailgenerator.net (вторая вкладка), автозаполнение шагов формы и снимки каждого шага (HTML + скриншот в
-state/registration_dump/<account>/) — по ним пишутся селекторы. Капчу решаешь сам в noVNC; код из письма хук подставляет и подтверждает Enter.
-Свою логику пиши в местах «ТВОЙ КОД».
-
-Дамп шагов: каждый новый шаг формы автоматически сохраняется в state/registration_dump/<account>/
-(.html без значений полей и скриптов + .png) — по ним пишутся и чинятся селекторы.
-Перед отправкой посмотри .png: на скриншоте может быть твоя почта.
+Встроенная часть: адрес ящика с mailgenerator.net во второй вкладке и автозаполнение шагов формы.
+Капчу решаешь сам в noVNC; код из письма хук подставляет и подтверждает Enter.
+Снимки страницы и HTML во время логина не сохраняются.
 
 Правила:
   * `page` — синхронный Playwright Page. Не закрывай page/context/browser — это делает хаб.
@@ -28,7 +24,6 @@ state/registration_dump/<account>/) — по ним пишутся селект�
 
 from __future__ import annotations
 
-import hashlib
 import re
 import sys
 import time
@@ -40,33 +35,6 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import account_creds as ac  # noqa: E402
-
-
-# JS: компактный снимок DOM для написания селекторов. Заходит в shadow DOM (форма Reddit — веб-компоненты),
-# выбрасывает script/style/svg, не включает значения полей (пароль/почта не попадают в дамп).
-DUMP_JS = r"""
-() => {
-  const KEEP = ['id','name','type','placeholder','aria-label','autocomplete','role','href','src','data-testid',
-                'for','slot','disabled','required','inputmode','maxlength','pattern','action','method'];
-  const SKIP = new Set(['SCRIPT','STYLE','SVG','NOSCRIPT','PATH','LINK','META']);
-  function vis(el) { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
-  function ser(n, d) {
-    if (d > 60) return '';
-    if (n.nodeType === 3) { const t = n.textContent.trim().replace(/\s+/g, ' '); return t ? t.slice(0, 120) : ''; }
-    if (n.nodeType !== 1 || SKIP.has(n.tagName.toUpperCase())) return '';
-    const tag = n.tagName.toLowerCase();
-    let a = '';
-    for (const k of KEEP) { const v = n.getAttribute(k); if (v !== null) a += ` ${k}="${String(v).slice(0, 160).replace(/"/g, "'")}"`; }
-    if (!vis(n) && !n.shadowRoot && tag !== 'html' && tag !== 'body') a += ' data-hidden="1"';
-    let inner = '';
-    if (n.shadowRoot) inner += '<shadow-root>' + Array.from(n.shadowRoot.childNodes).map(c => ser(c, d + 1)).join('') + '</shadow-root>';
-    inner += Array.from(n.childNodes).map(c => ser(c, d + 1)).join('');
-    return `<${tag}${a}>${inner}</${tag}>`;
-  }
-  return ser(document.documentElement, 0);
-}
-"""
-
 
 @dataclass
 class RegCtx:
@@ -80,10 +48,6 @@ class RegCtx:
     state: dict = field(default_factory=dict)   # свободное хранилище между вызовами (шаги, флаги)
     link: str = ""          # ссылка noVNC этого аккаунта (хаб): печатается, когда нужно твоё нажатие Enter
 
-    def dump(self, page, label: str = "step") -> Path | None:
-        """Снимок текущего шага в state/registration_dump/<account>/ (.html без значений полей + .png)."""
-        return dump_step(page, self.account, label)
-
     def save_creds(self, **fields) -> None:
         """Дописать поля (email, recovery и т.п.) в credentials/<account>.json."""
         cur = ac.load_credentials(self.account) or {"account": self.account, "username": self.username,
@@ -96,7 +60,6 @@ class RegCtx:
 MAILBOX_ENABLED = True            # создавать ящик на mailgenerator.net во второй вкладке
 MAILBOX_URL = "https://mailgenerator.net"
 VERBOSE = False                   # True — печатать каждый снимок и смену шага (по умолчанию в консоли только важное)
-MAX_DUMPS = 40                    # сколько автоснимков шагов сохранять за сессию
 CLICK_RETRY_S = 20.0              # повтор нажатия одной и той же кнопки не чаще (кнопка может ждать капчу)
 _now = time.monotonic
 
@@ -121,41 +84,11 @@ AGE_SUBMIT = "#age-collect-submit-btn"
 AGE_CONFIRM = 'auth-flow-modal[slot="onboarding_age_confirmation"] button[type="submit"]'
 
 
-def dump_dir(account: str) -> Path:
-    root = Path(__file__).resolve().parent.parent
-    return root / "data" / "registration_dump" / account
-
-
-def dump_step(page, account: str, label: str = "step") -> Path | None:
-    """Снимок текущего шага для написания селекторов: .html (DOM с shadow DOM и iframe, без значений полей и
-    скриптов) + .png. Скриншот может показывать введённые данные — папка в state/ (в .gitignore)."""
-    try:
-        parts = [page.evaluate(DUMP_JS)]
-        main = getattr(page, "main_frame", None)
-        for fr in getattr(page, "frames", None) or []:
-            if fr is not main:
-                try:
-                    parts.append(f"<iframe-dump src=\"{fr.url}\">{fr.evaluate(DUMP_JS)}</iframe-dump>")
-                except Exception:  # noqa: BLE001 — кросс-доменный/закрытый фрейм
-                    pass
-        d = dump_dir(account)
-        d.mkdir(parents=True, exist_ok=True)
-        base = f"{len(list(d.glob('*.html'))) + 1:02d}-{re.sub(r'[^A-Za-z0-9_-]+', '_', label)[:40]}"
-        (d / f"{base}.html").write_text(f"<!-- {page.url} -->\n" + "\n".join(parts), encoding="utf-8")
-        try:
-            page.screenshot(path=str(d / f"{base}.png"))
-        except Exception:  # noqa: BLE001 — скриншот не критичен
-            pass
-        return d / f"{base}.html"
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def get_mailbox(page, ctx: RegCtx) -> str | None:
     """Читает адрес ящика с mailgenerator.net во ВТОРОЙ вкладке (тот же браузер и прокси слота). Сайт сам
     создаёт ящик при заходе — ничего создавать не нужно: адрес лежит в `#activeEmail`, пароль ящика (для
     возврата в него позже) — в `#loginWrap` («Password: …»). Вкладку не закрываем: в ней приходят письма,
-    код из письма ты вводишь сам. При неудаче снимок `mailbox-failed` в registration_dump."""
+    код из письма хук читает автоматически."""
     mp = page.context.new_page()
     ctx.state["mail_page"] = mp
     try:
@@ -172,7 +105,6 @@ def get_mailbox(page, ctx: RegCtx) -> str | None:
             mp.wait_for_timeout(500)
         if "@" not in email:
             raise RuntimeError("адрес не появился в #activeEmail")
-        ctx.dump(mp, "mailbox")
         fields = {"email": email}
         try:
             m = re.search(r"Password:\s*(\S+)", mp.locator("#loginWrap").first.text_content(timeout=2000) or "")
@@ -183,7 +115,6 @@ def get_mailbox(page, ctx: RegCtx) -> str | None:
         ctx.save_creds(**fields)
         return email
     except Exception as e:  # noqa: BLE001
-        ctx.dump(mp, "mailbox-failed")
         ctx.log(f"[{ctx.account}] почта с mailgenerator.net не прочитана: {type(e).__name__}: {e}")
         return None
 
@@ -259,7 +190,6 @@ def email_step(page, ctx: RegCtx, email_input) -> str:
         n = ctx.state["email_fails"]
         if n >= EMAIL_MAX_TRIES:
             ctx.state["email_manual_needed"] = True
-            ctx.dump(page, "email-send-error")
             ctx.log(f"[{ctx.account}] Reddit отклонил отправку кода после {n} попыток")
             ctx.log(f"[{ctx.account}] Проверьте почту и нажмите «Продолжить» вручную; автоматические повторы остановлены")
             return "email_failed"
@@ -436,7 +366,7 @@ def on_page_ready(page, ctx: RegCtx) -> None:
             ctx.state["email"] = email
             ctx.log(f"[{ctx.account}] почта: {email}  (письма: вторая вкладка браузера; код из письма вводишь сам)")
         else:
-            ctx.log(f"[{ctx.account}] почту возьми вручную (mailgenerator.net) — снимки: {dump_dir(ctx.account)}")
+            ctx.log(f"[{ctx.account}] почту возьми вручную (mailgenerator.net)")
     # ============================ ТВОЙ КОД: начало ============================
     # Сюда — шаги, которые нужно сделать один раз сразу после открытия формы.
     # ============================= ТВОЙ КОД: конец ============================
@@ -467,23 +397,6 @@ class HookRunner:
 
     def __init__(self, ctx: RegCtx):
         self.ctx, self._ready, self._fails, self._seen = ctx, False, 0, set()
-        self._sig, self._dumps = None, 0
-
-    def _autodump(self, page, label: str) -> None:
-        """Снимок при каждой смене страницы/набора полей: ты проходишь шаги, файлы копятся сами."""
-        if self._dumps >= MAX_DUMPS:
-            return
-        try:
-            html = page.evaluate(DUMP_JS)
-            sig = hashlib.sha1(f"{page.url}\n{html}".encode()).hexdigest()
-        except Exception:  # noqa: BLE001
-            return
-        if sig == self._sig:
-            return
-        self._sig, self._dumps = sig, self._dumps + 1
-        path = dump_step(page, self.ctx.account, label)
-        if path and VERBOSE:
-            self.ctx.log(f"[{self.ctx.account}] снимок шага: {path}")
 
     def _call(self, fn, page) -> bool:
         try:
@@ -500,13 +413,11 @@ class HookRunner:
     def page_ready(self, page) -> None:
         if not self._ready:
             self._ready = True
-            self._autodump(page, "ready")
             self._call(on_page_ready, page)
 
     def tick(self, page) -> None:
         if self._fails >= self.MAX_TICK_FAILS:
             return
-        self._autodump(page, "tick")
         self._fails = 0 if self._call(on_tick, page) else self._fails + 1
         if self._fails >= self.MAX_TICK_FAILS:
             self.ctx.log(f"[{self.ctx.account}] registration_hook.on_tick отключён: {self.MAX_TICK_FAILS} ошибок подряд")

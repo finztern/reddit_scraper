@@ -160,5 +160,5 @@ second tab, and automatically fills the Reddit email, username, password, birth 
 Solve captcha/other prompts by hand; the six-digit email code is read and submitted automatically.
 If Reddit shows `Something went wrong sending verification code`, the hook waits for the React email field and
 tries the send with a short delay. After 3 rejects it stops automatic retries and asks you to press Continue in
-the browser. Screenshots/DOM are saved under `data/registration_dump/<account>/email-send-error.html|png`.
+the browser. Registration does not save page HTML or screenshots.
 Fedora: `sudo dnf install -y nss nspr atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib`.
