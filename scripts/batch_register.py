@@ -82,6 +82,8 @@ def main() -> int:
     ap.add_argument("--proxy", default="", help="Optional proxy for every browser")
     ap.add_argument("--exit-ip", default="", help="Route every browser through the hub node with this exit IP")
     ap.add_argument("--node-port", type=int, default=0, help="Route every browser through this hub SOCKS port")
+    ap.add_argument("--probe-ip", action="store_true",
+                    help="Probe alive hub nodes for --exit-ip and print matching key/port, without starting browsers")
     ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
     ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
     args = ap.parse_args()
@@ -89,6 +91,18 @@ def main() -> int:
     if args.concurrency < 1:
         ap.error("--concurrency must be at least 1")
     accounts = expand_accounts(args)
+
+    if getattr(args, "probe_ip", False):
+        if not getattr(args, "exit_ip", ""):
+            ap.error("--probe-ip requires --exit-ip")
+        requested_ip = args.exit_ip
+        found = login.find_exit_ip_node(str(ROOT / args.nodes_file), requested_ip) if args.nodes_file else None
+        if found:
+            key, port = found
+            print(f"exact_exit_ip={requested_ip} key={key} port={port}")
+            return 0
+        print(f"no alive hub node exits through {requested_ip}")
+        return 2
 
     if getattr(args, "exit_ip", "") and not getattr(args, "node_port", 0):
         requested_ip = args.exit_ip
