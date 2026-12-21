@@ -146,7 +146,30 @@ class NodePool:
 
     def _start_accounts(self) -> None:
         self.sync_nodes()
+        shared = self.book.assign_shared(list(self.nodes))
+        if shared:
+            for key, accounts in shared.items():
+                if key not in self.nodes:
+                    continue
+                n = self.nodes[key]
+                if n.active and getattr(n, "shared_accounts", None) == accounts:
+                    continue
+                if n.active:
+                    self._drop(n)
+                n.account, n.dead = accounts[0], False
+                n.shared_accounts_list = accounts
+                n.shared_index = 0
+                client = self._factory(n.port, self.s.node_profiles)
+                if hasattr(client, "set_cookies"):
+                    client.set_cookies(self.book.cookies(accounts[0]))
+                self._start(n, self._st(n).get("profile") or self.s.node_profiles[0], client=client)
+                log.info("nodepool: %d accounts share node %s", len(accounts), n.name)
+            normal_keys = set(shared)
+        else:
+            normal_keys = set()
         for key, acc in self.book.assign(list(self.nodes)).items():
+            if key in normal_keys:
+                continue
             n = self.nodes[key]
             if n.active and n.account == acc:
                 continue
@@ -326,6 +349,13 @@ class NodePool:
         if n.account and not await self._verify_account(n):
             return
         while not self.stop.is_set() and not n.dead:
+            if getattr(n, "shared_accounts_list", None):
+                accounts = n.shared_accounts_list
+                n.shared_index = (getattr(n, "shared_index", 0) % len(accounts))
+                n.account = accounts[n.shared_index]
+                n.shared_index = (n.shared_index + 1) % len(accounts)
+                if hasattr(n.client, "set_cookies"):
+                    n.client.set_cookies(self.book.cookies(n.account))
             if n.account and not self.book.is_active(n.account):  # disabled elsewhere (e.g. by the resolver)
                 n.dead = True
                 break

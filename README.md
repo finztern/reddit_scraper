@@ -147,6 +147,8 @@ venv/bin/python scripts/login_account.py account_1 --register --search  # find r
 venv/bin/python scripts/login_account.py account_1 --register --direct # diagnostic: bypass VPN and use host IP
 venv/bin/python scripts/login_account.py account_1 --register --new-creds # replace saved generated credentials
 venv/bin/python scripts/batch_register.py --range 1 600 --concurrency 4 --direct
+For the exact exit IP:
+`venv/bin/python scripts/batch_register.py --range 1 600 --concurrency 4 --exit-ip 202.165.67.42`
 Logs: `data/batch_register/account_N.log`.
 Start with `--dry-run` to verify the account list and commands. Visible browsers are default: do not use `--headless`
 for interactive CAPTCHA or onboarding. Each account gets `--new-creds` and is skipped after 3 verification-code failures.

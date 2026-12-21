@@ -96,6 +96,15 @@ class AccountBook:
             log.info("account %s bound to node %s", name, key)
         return key
 
+    def bind_shared(self, name: str, key: str, alive: list[str]) -> str | None:
+        """Bind an account to an explicitly selected shared node, even if another account uses it."""
+        if key not in alive:
+            return None
+        self._st.setdefault(name, {})["node"] = key
+        self._save()
+        log.info("account %s bound to shared node %s", name, key)
+        return key
+
     def assign(self, alive: list[str]) -> dict[str, str]:
         """{node key: account} for every active account that got a node (own node each)."""
         out: dict[str, str] = {}
@@ -105,4 +114,13 @@ class AccountBook:
                 out[k] = name
             else:
                 log.warning("account %s: no free node (accounts > alive nodes)", name)
+        return out
+
+    def assign_shared(self, alive: list[str]) -> dict[str, list[str]]:
+        """{node key: [accounts]} for explicitly shared-node bindings."""
+        out: dict[str, list[str]] = {}
+        for name in self.active():
+            key = self.node_of(name)
+            if key and key in alive:
+                out.setdefault(key, []).append(name)
         return out

@@ -12,6 +12,7 @@ Run:  venv/bin/python scripts/login_account.py account_1 --register
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import subprocess
 import sys
@@ -89,16 +90,58 @@ def open_reddit_from_search(page) -> bool:
     return "reddit.com" in (page.url or "")
 
 
-def node_proxy(a) -> str:
+def find_exit_ip_node(nodes_file: str, exit_ip: str) -> tuple[str, int] | None:
+    """Find a hub SOCKS port whose external address equals exit_ip."""
+    try:
+        nodes = json.loads(Path(nodes_file).read_text()).get("nodes", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    for node in sorted(nodes, key=lambda n: n.get("latency_ms") or 1e9):
+        if not node.get("alive"):
+            continue
+        port = node.get("port")
+        if not port:
+            continue
+        try:
+            result = subprocess.run(
+                ["curl", "-sSf", "--max-time", "8",
+                 "--proxy", f"socks5h://127.0.0.1:{port}",
+                 "https://api.ipify.org"],
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            if result.returncode == 0 and result.stdout.strip() == exit_ip:
+                return str(node["key"]), int(port)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def node_proxy(a, exit_ip: str = "", node_port: int = 0) -> str:
     """Bind the account to a free alive hub node (same binding the parser uses) -> its SOCKS url; '' if no hub file."""
-    import json
     try:
         nodes = json.loads(Path(a.nodes_file).read_text())["nodes"]
     except (OSError, ValueError, KeyError):
         print(f"[i] {a.nodes_file} not found: browser goes direct; the parser binds a node on its first run")
         return ""
     alive = sorted((n for n in nodes if n.get("alive")), key=lambda n: n.get("latency_ms") or 1e9)
-    key = AccountBook(a.data).bind(a.account, [n["key"] for n in alive])
+    key = port = None
+    if node_port:
+        hit = next((n for n in alive if int(n.get("port") or 0) == node_port), None)
+        if hit:
+            key, port = hit["key"], hit["port"]
+    elif exit_ip:
+        hit = find_exit_ip_node(a.nodes_file, exit_ip)
+        if hit:
+            key, port = hit
+    if not key:
+        if exit_ip or node_port:
+            print(f"[!] requested node not found (IP={exit_ip or '-'}, port={node_port or '-'}): browser goes direct")
+            return ""
+        key = AccountBook(a.data).bind(a.account, [n["key"] for n in alive])
+    else:
+        key = AccountBook(a.data).bind_shared(a.account, key, [n["key"] for n in alive])
     port = next((n["port"] for n in alive if n["key"] == key), None)
     if not port:
         print("[!] no free alive node: browser goes direct")
@@ -165,6 +208,8 @@ def main() -> int:
     ap.add_argument("--nodes-file", default="hub/data/nodes.json",
                     help="xray-hub nodes.json: the account is bound to its own alive node and the browser uses that node")
     ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
+    ap.add_argument("--exit-ip", default="", help="select the alive hub node that exits through this IP")
+    ap.add_argument("--node-port", type=int, default=0, help="select an explicit local hub SOCKS port")
     ap.add_argument("--direct", action="store_true",
                     help="open browser directly through the host, bypassing the bound VPN node")
     ap.add_argument("--new-creds", action="store_true",
@@ -176,7 +221,10 @@ def main() -> int:
     a = ap.parse_args()
     creds = {}
     hook = None
-    proxy = "" if a.direct else (a.proxy or node_proxy(a))
+    proxy = "" if a.direct else (a.proxy or node_proxy(a, exit_ip=a.exit_ip, node_port=a.node_port))
+    if not a.direct and (a.exit_ip or a.node_port) and not proxy:
+        print("[!] exact node was not found; refusing direct exit")
+        return 1
     if a.direct:
         print(f"[i] {a.account}: direct host mode (VPN node bypassed)")
     if a.register:

@@ -35,6 +35,10 @@ def build_command(account: str, args: argparse.Namespace) -> list[str]:
         cmd.extend(["--nodes-file", args.nodes_file])
     if args.proxy:
         cmd.extend(["--proxy", args.proxy])
+    if getattr(args, "exit_ip", ""):
+        cmd.extend(["--exit-ip", args.exit_ip])
+    if getattr(args, "node_port", 0):
+        cmd.extend(["--node-port", str(args.node_port)])
     return cmd
 
 
@@ -73,6 +77,8 @@ def main() -> int:
     ap.add_argument("--headless", action="store_true", help="Run browsers headless (manual captcha will not be visible)")
     ap.add_argument("--nodes-file", default="", help="Optional hub nodes.json path")
     ap.add_argument("--proxy", default="", help="Optional proxy for every browser")
+    ap.add_argument("--exit-ip", default="", help="Route every browser through the hub node with this exit IP")
+    ap.add_argument("--node-port", type=int, default=0, help="Route every browser through this hub SOCKS port")
     ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
     ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
     args = ap.parse_args()
