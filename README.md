@@ -145,6 +145,7 @@ python3 -m venv venv && venv/bin/pip install -r requirements-refresh.txt && venv
 venv/bin/python scripts/login_account.py account_1 --register   # new account: credentials and form steps are automated
 venv/bin/python scripts/login_account.py account_1 --register --search  # find reddit.com via search, then use Log In/Sign up
 venv/bin/python scripts/login_account.py account_1 --register --direct # diagnostic: bypass VPN and use host IP
+venv/bin/python scripts/login_account.py account_1 --register --new-creds # replace saved generated credentials
 cp config/accounts_creds.example.yaml config/accounts_creds.yaml # existing account: username/password autofilled (git-ignored)
 venv/bin/python scripts/login_account.py account_1              # you only do captcha/2FA
 venv/bin/python scripts/refresh_session.py account_1 account_2   # cron every few hours; exit 1 = logged out

@@ -164,6 +164,8 @@ def main() -> int:
     ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
     ap.add_argument("--direct", action="store_true",
                     help="open browser directly through the host, bypassing the bound VPN node")
+    ap.add_argument("--new-creds", action="store_true",
+                    help="with --register, generate a new username and password instead of reusing saved credentials")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--timeout", type=float, default=1800.0)
     ap.add_argument("--stable", type=float, default=10.0, help="seconds on the main page before the session is taken")
@@ -175,7 +177,7 @@ def main() -> int:
     if a.direct:
         print(f"[i] {a.account}: direct host mode (VPN node bypassed)")
     if a.register:
-        creds, reused = ac.prepare(a.account, proxy or None)
+        creds, reused = ac.prepare(a.account, proxy or None, new=a.new_creds)
         ctx = rh.RegCtx(
             account=a.account,
             username=creds["username"],
