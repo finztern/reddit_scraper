@@ -224,6 +224,8 @@ def main() -> int:
                     help="open browser directly through the host, bypassing the bound VPN node")
     ap.add_argument("--new-creds", action="store_true",
                     help="with --register, generate a new username and password instead of reusing saved credentials")
+    ap.add_argument("--manual-register", action="store_true",
+                    help="open a visible browser for manual registration; do not auto-fill or submit the form")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--timeout", type=float, default=1800.0)
     ap.add_argument("--stable", type=float, default=10.0, help="seconds on the main page before the session is taken")
@@ -237,7 +239,9 @@ def main() -> int:
         return 1
     if a.direct:
         print(f"[i] {a.account}: direct host mode (VPN node bypassed)")
-    if a.register:
+    if a.manual_register:
+        creds = {}
+    elif a.register:
         creds, reused = ac.prepare(a.account, proxy or None, new=a.new_creds)
         ctx = rh.RegCtx(
             account=a.account,
@@ -261,7 +265,16 @@ def main() -> int:
         ctx = browser.new_context(storage_state=str(sp) if sp.is_file() else None, locale="en-US")
         page = ctx.new_page()
         if not has_session(ctx):
-            if a.register:
+            if a.manual_register:
+                opened = open_reddit_from_search(page) if a.search else False
+                if not opened:
+                    try:
+                        page.goto(f"{BASE}/register", timeout=45000, wait_until="domcontentloaded")
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[!] register page did not open ({type(e).__name__}): open reddit.com/register yourself")
+                page.bring_to_front()
+                print("MANUAL: register this account yourself, finish onboarding, then stay on reddit.com/")
+            elif a.register:
                 opened = open_reddit_from_search(page) if a.search else False
                 if not opened:
                     try:

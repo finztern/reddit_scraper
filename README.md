@@ -151,6 +151,10 @@ For the exact exit IP:
 `venv/bin/python scripts/batch_register.py --range 1 600 --concurrency 4 --exit-ip 202.165.67.42`
 To discover the first node that can open Reddit and use it for every account:
 `venv/bin/python scripts/batch_register.py --range 1 600 --concurrency 4 --auto-node --probe-concurrency 500`
+For fully manual registration, one visible browser at a time:
+`venv/bin/python scripts/batch_register.py --range 1 600 --manual --sequential-nodes`
+For sequential subscription nodes, without probing or choosing a single working node:
+`venv/bin/python scripts/batch_register.py --range 1 600 --manual --sequential-nodes`
 Logs: `data/batch_register/account_N.log`.
 Start with `--dry-run` to verify the account list and commands. Visible browsers are default: do not use `--headless`
 for interactive CAPTCHA or onboarding. Each account gets `--new-creds` and is skipped after 3 verification-code failures.

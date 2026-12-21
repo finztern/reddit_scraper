@@ -86,3 +86,20 @@ def test_auto_node_probe_prefers_reddit_response(monkeypatch):
     monkeypatch.setattr(batch, "probe_working_reddit_node",
                         lambda nodes_file, concurrency: ("key-1", 21291))
     assert batch.probe_working_reddit_node("hub/data/nodes.json", 128) == ("key-1", 21291)
+
+
+def test_nodes_follow_subscription_order(tmp_path, monkeypatch):
+    import json
+    import scripts.batch_register as batch
+
+    p = tmp_path / "nodes.json"
+    p.write_text(json.dumps({"nodes": [
+        {"key": "n2", "port": 22002, "alive": True},
+        {"key": "n1", "port": 22001, "alive": True},
+        {"key": "dead", "port": 22003, "alive": False},
+    ]}))
+    monkeypatch.setattr(batch, "ROOT", tmp_path)
+    assert batch.ordered_alive_nodes("nodes.json") == [
+        ("n2", 22002),
+        ("n1", 22001),
+    ]

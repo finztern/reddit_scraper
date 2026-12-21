@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
+from copy import copy
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -98,8 +100,29 @@ def expand_accounts(args: argparse.Namespace) -> list[str]:
     return list(dict.fromkeys(accounts))
 
 
+def ordered_alive_nodes(nodes_file: str) -> list[tuple[str, int]]:
+    """Nodes in the exact subscription order from hub/data/nodes.json."""
+    try:
+        nodes = json.loads((ROOT / nodes_file).read_text()).get("nodes", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    out: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for node in nodes:
+        port = node.get("port")
+        if node.get("alive") and port:
+            item = (str(node["key"]), int(port))
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+    return out
+
+
 def build_command(account: str, args: argparse.Namespace) -> list[str]:
-    cmd = [sys.executable, str(LOGIN), account, "--register", "--search", "--new-creds", "--no-check"]
+    if getattr(args, "manual", False):
+        cmd = [sys.executable, str(LOGIN), account, "--manual-register", "--search", "--no-check"]
+    else:
+        cmd = [sys.executable, str(LOGIN), account, "--register", "--search", "--new-creds", "--no-check"]
     if args.direct:
         cmd.append("--direct")
     if args.headless:
@@ -161,15 +184,36 @@ def main() -> int:
                     help="Parallel curl probes while finding --exit-ip")
     ap.add_argument("--auto-node", action="store_true",
                     help="Probe Reddit through all alive hub nodes and use the first working node for every account")
+    ap.add_argument("--manual", action="store_true",
+                    help="Open one visible browser at a time for you to register manually")
+    ap.add_argument("--sequential-nodes", action="store_true",
+                    help="Assign one account to each alive node in subscription order")
     ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
     ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
     args = ap.parse_args()
+
+    if getattr(args, "manual", False):
+        args.concurrency = 1
 
     if args.concurrency < 1:
         ap.error("--concurrency must be at least 1")
     if args.probe_concurrency < 1:
         ap.error("--probe-concurrency must be at least 1")
     accounts = expand_accounts(args)
+
+    sequential = getattr(args, "sequential_nodes", False) or (
+        not getattr(args, "direct", False)
+        and not getattr(args, "proxy", "")
+        and not getattr(args, "exit_ip", "")
+        and not getattr(args, "node_port", 0)
+        and not getattr(args, "probe_ip", False)
+    )
+    node_queue = ordered_alive_nodes(args.nodes_file) if sequential else []
+    if sequential and not node_queue:
+        print("[batch] no alive nodes in subscription order; no browsers started")
+        return 2
+    if sequential:
+        print(f"[batch] subscription nodes: {len(node_queue)} alive; one next account per node")
 
     if getattr(args, "auto_node", False):
         print(f"[batch] probing Reddit through alive hub nodes (concurrency={args.probe_concurrency})...")
@@ -208,13 +252,23 @@ def main() -> int:
             return 2
 
     if args.dry_run:
-        for account in accounts:
-            print(" ".join(build_command(account, args)))
+        for index, account in enumerate(accounts):
+            account_args = copy(args)
+            if node_queue:
+                account_args.node_port = node_queue[index % len(node_queue)][1]
+                account_args.exit_ip = ""
+            print(" ".join(build_command(account, account_args)))
         return 0
 
     successful = skipped = 0
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        futures = {pool.submit(run_one, account, args): account for account in accounts}
+        futures = {}
+        for index, account in enumerate(accounts):
+            account_args = copy(args)
+            if node_queue:
+                account_args.node_port = node_queue[index % len(node_queue)][1]
+                account_args.exit_ip = ""
+            futures[pool.submit(run_one, account, account_args)] = account
         for future in as_completed(futures):
             account = futures[future]
             try:
