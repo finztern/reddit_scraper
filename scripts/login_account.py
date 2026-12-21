@@ -29,6 +29,7 @@ import account_creds as ac  # noqa: E402
 import registration_hook as rh  # noqa: E402
 
 BASE = "https://www.reddit.com"
+MAIL = "https://mailgenerator.net"
 USER_SEL = 'input[name="username"], #login-username'
 PASS_SEL = 'input[name="password"], #login-password'
 SEARCH_ENGINES = (
@@ -272,6 +273,10 @@ def main() -> int:
                         page.goto(f"{BASE}/register", timeout=45000, wait_until="domcontentloaded")
                     except Exception as e:  # noqa: BLE001
                         print(f"[!] register page did not open ({type(e).__name__}): open reddit.com/register yourself")
+                try:
+                    ctx.new_page().goto(MAIL, timeout=30000, wait_until="domcontentloaded")
+                except Exception as e:  # noqa: BLE001
+                    print(f"[!] mailgenerator.net did not open ({type(e).__name__})")
                 page.bring_to_front()
                 print("MANUAL: register this account yourself, finish onboarding, then stay on reddit.com/")
             elif a.register:

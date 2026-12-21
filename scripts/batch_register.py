@@ -164,6 +164,25 @@ def run_one(account: str, args: argparse.Namespace) -> tuple[str, int]:
             return account, 124
 
 
+def run_manual_sequential(accounts: list[str], args: argparse.Namespace,
+                          node_queue: list[tuple[str, int]]) -> tuple[int, int]:
+    """Run one browser at a time; closing it always continues with the next node/account."""
+    successful = skipped = 0
+    for index, account in enumerate(accounts):
+        account_args = copy(args)
+        if node_queue:
+            account_args.node_port = node_queue[index % len(node_queue)][1]
+            account_args.exit_ip = ""
+        _, code = run_one(account, account_args)
+        if code == 0:
+            successful += 1
+            print(f"[ok] {account}")
+        else:
+            skipped += 1
+            print(f"[skip/closed] {account} (exit {code}); next account starts")
+    return successful, skipped
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("accounts", nargs="*", help="Account names, for example account_1 account_2")
@@ -258,6 +277,11 @@ def main() -> int:
                 account_args.node_port = node_queue[index % len(node_queue)][1]
                 account_args.exit_ip = ""
             print(" ".join(build_command(account, account_args)))
+        return 0
+
+    if getattr(args, "manual", False):
+        successful, skipped = run_manual_sequential(accounts, args, node_queue)
+        print(f"finished: {successful} registered, {skipped} closed/skipped")
         return 0
 
     successful = skipped = 0
