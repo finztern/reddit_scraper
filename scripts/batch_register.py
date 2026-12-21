@@ -11,8 +11,43 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGIN = ROOT / "scripts" / "login_account.py"
-sys.path.insert(0, str(ROOT / "scripts"))
-import login_account as login  # noqa: E402
+
+
+def probe_exact_ip(nodes_file: str, exit_ip: str, concurrency: int) -> tuple[str, int] | None:
+    """Probe alive hub SOCKS ports concurrently and return the first matching node."""
+    import json
+
+    try:
+        nodes = json.loads((ROOT / nodes_file).read_text()).get("nodes", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+
+    alive = [node for node in nodes if node.get("alive") and node.get("port")]
+
+    def one(node: dict) -> tuple[str, int] | None:
+        port = int(node["port"])
+        try:
+            result = subprocess.run(
+                ["curl", "-sSf", "--max-time", "8",
+                 "--proxy", f"socks5h://127.0.0.1:{port}",
+                 "https://api.ipify.org"],
+                capture_output=True,
+                text=True,
+                timeout=12,
+            )
+            if result.returncode == 0 and result.stdout.strip() == exit_ip:
+                return str(node["key"]), port
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [pool.submit(one, node) for node in alive]
+        for future in as_completed(futures):
+            match = future.result()
+            if match:
+                return match
+    return None
 
 
 def expand_accounts(args: argparse.Namespace) -> list[str]:
@@ -84,19 +119,23 @@ def main() -> int:
     ap.add_argument("--node-port", type=int, default=0, help="Route every browser through this hub SOCKS port")
     ap.add_argument("--probe-ip", action="store_true",
                     help="Probe alive hub nodes for --exit-ip and print matching key/port, without starting browsers")
+    ap.add_argument("--probe-concurrency", type=int, default=128,
+                    help="Parallel curl probes while finding --exit-ip")
     ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
     ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
     args = ap.parse_args()
 
     if args.concurrency < 1:
         ap.error("--concurrency must be at least 1")
+    if args.probe_concurrency < 1:
+        ap.error("--probe-concurrency must be at least 1")
     accounts = expand_accounts(args)
 
     if getattr(args, "probe_ip", False):
         if not getattr(args, "exit_ip", ""):
             ap.error("--probe-ip requires --exit-ip")
         requested_ip = args.exit_ip
-        found = login.find_exit_ip_node(str(ROOT / args.nodes_file), requested_ip) if args.nodes_file else None
+        found = probe_exact_ip(args.nodes_file, requested_ip, args.probe_concurrency)
         if found:
             key, port = found
             print(f"exact_exit_ip={requested_ip} key={key} port={port}")
@@ -106,7 +145,7 @@ def main() -> int:
 
     if getattr(args, "exit_ip", "") and not getattr(args, "node_port", 0):
         requested_ip = args.exit_ip
-        found = login.find_exit_ip_node(str(ROOT / args.nodes_file), requested_ip) if args.nodes_file else None
+        found = probe_exact_ip(args.nodes_file, requested_ip, args.probe_concurrency)
         if found:
             _, args.node_port = found
             args.exit_ip = ""
