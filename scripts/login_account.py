@@ -126,6 +126,9 @@ def wait_session(ctx, page, timeout: float, stable: float, hook=None) -> bool:
         try:
             if hook:
                 hook.tick(page)
+                if hook.ctx.state.get("email_manual_needed"):
+                    print("verification code could not be delivered after 3 attempts; skipping account")
+                    return False
             ok = has_session(ctx)
             if ok and not hinted:
                 hinted = True

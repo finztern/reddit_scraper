@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Register many accounts with a bounded number of visible browser processes."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+LOGIN = ROOT / "scripts" / "login_account.py"
+
+
+def expand_accounts(args: argparse.Namespace) -> list[str]:
+    accounts = list(args.accounts)
+    if args.range:
+        start, end = args.range
+        accounts.extend(f"{args.prefix}{n}" for n in range(start, end + 1))
+    if not accounts:
+        raise SystemExit("Specify account names or use --range START END")
+    return list(dict.fromkeys(accounts))
+
+
+def build_command(account: str, args: argparse.Namespace) -> list[str]:
+    cmd = [sys.executable, str(LOGIN), account, "--register", "--search", "--new-creds", "--no-check"]
+    if args.direct:
+        cmd.append("--direct")
+    if args.headless:
+        cmd.append("--headless")
+    if args.timeout:
+        cmd.extend(["--timeout", str(args.timeout)])
+    if args.nodes_file:
+        cmd.extend(["--nodes-file", args.nodes_file])
+    if args.proxy:
+        cmd.extend(["--proxy", args.proxy])
+    return cmd
+
+
+def run_one(account: str, args: argparse.Namespace) -> tuple[str, int]:
+    cmd = build_command(account, args)
+
+    log_dir = (ROOT / args.log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"{account}.log"
+    with log_path.open("ab", buffering=0) as log:
+        log.write(f"\n===== {account} =====\n".encode())
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=args.timeout if args.timeout else None,
+                check=False,
+            )
+            return account, result.returncode
+        except subprocess.TimeoutExpired:
+            log.write(b"Timed out\n")
+            return account, 124
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("accounts", nargs="*", help="Account names, for example account_1 account_2")
+    ap.add_argument("--range", nargs=2, type=int, metavar=("START", "END"),
+                    help="Generate account_<N> names in this inclusive range")
+    ap.add_argument("--prefix", default="account_", help="Prefix used with --range")
+    ap.add_argument("--concurrency", type=int, default=4, help="Maximum simultaneous browser processes")
+    ap.add_argument("--timeout", type=float, default=1800, help="Seconds for each registration attempt")
+    ap.add_argument("--direct", action="store_true", help="Bypass VPN nodes")
+    ap.add_argument("--headless", action="store_true", help="Run browsers headless (manual captcha will not be visible)")
+    ap.add_argument("--nodes-file", default="", help="Optional hub nodes.json path")
+    ap.add_argument("--proxy", default="", help="Optional proxy for every browser")
+    ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
+    ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
+    args = ap.parse_args()
+
+    if args.concurrency < 1:
+        ap.error("--concurrency must be at least 1")
+    accounts = expand_accounts(args)
+
+    if args.dry_run:
+        for account in accounts:
+            print(" ".join(build_command(account, args)))
+        return 0
+
+    successful = skipped = 0
+    with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+        futures = {pool.submit(run_one, account, args): account for account in accounts}
+        for future in as_completed(futures):
+            account = futures[future]
+            try:
+                _, code = future.result()
+                if code == 0:
+                    successful += 1
+                    print(f"[ok] {account}")
+                else:
+                    skipped += 1
+                    print(f"[skip] {account} (exit {code})")
+            except Exception as exc:  # noqa: BLE001
+                skipped += 1
+                print(f"[skip] {account} ({type(exc).__name__})")
+
+    print(f"finished: {successful} registered, {skipped} skipped")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

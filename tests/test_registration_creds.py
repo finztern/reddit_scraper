@@ -2,6 +2,7 @@ import re
 
 import scripts.account_creds as ac
 import scripts.login_account as login
+import scripts.batch_register as batch
 
 
 def test_generated_credentials_and_persistent_reuse(tmp_path):
@@ -58,3 +59,22 @@ def test_open_reddit_from_search_follows_reddit_link():
 def test_registration_send_error_is_recognized():
     assert login.rh.SEND_ERROR_RE.search("Something went wrong sending verification code")
     assert login.rh.SEND_ERROR_RE.search("Beim Senden des Verifizierungscodes ist etwas schiefgelaufen")
+
+
+def test_batch_account_range_expansion():
+    args = batch.argparse.Namespace(accounts=[], range=(1, 3), prefix="account_")
+    assert batch.expand_accounts(args) == ["account_1", "account_2", "account_3"]
+
+
+def test_batch_command_generates_new_credentials():
+    args = batch.argparse.Namespace(
+        direct=True,
+        headless=False,
+        timeout=900,
+        nodes_file="",
+        proxy="",
+    )
+    cmd = batch.build_command("account_42", args)
+    assert "--register" in cmd
+    assert "--new-creds" in cmd
+    assert "--direct" in cmd
