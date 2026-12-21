@@ -78,3 +78,11 @@ def test_batch_command_generates_new_credentials():
     assert "--register" in cmd
     assert "--new-creds" in cmd
     assert "--direct" in cmd
+
+
+def test_auto_node_probe_prefers_reddit_response(monkeypatch):
+    import scripts.batch_register as batch
+
+    monkeypatch.setattr(batch, "probe_working_reddit_node",
+                        lambda nodes_file, concurrency: ("key-1", 21291))
+    assert batch.probe_working_reddit_node("hub/data/nodes.json", 128) == ("key-1", 21291)

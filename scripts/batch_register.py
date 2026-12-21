@@ -21,7 +21,6 @@ def probe_exact_ip(nodes_file: str, exit_ip: str, concurrency: int) -> tuple[str
         nodes = json.loads((ROOT / nodes_file).read_text()).get("nodes", [])
     except (OSError, ValueError, AttributeError):
         return None
-
     alive = [node for node in nodes if node.get("alive") and node.get("port")]
 
     def one(node: dict) -> tuple[str, int] | None:
@@ -36,6 +35,45 @@ def probe_exact_ip(nodes_file: str, exit_ip: str, concurrency: int) -> tuple[str
                 timeout=12,
             )
             if result.returncode == 0 and result.stdout.strip() == exit_ip:
+                return str(node["key"]), port
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [pool.submit(one, node) for node in alive]
+        for future in as_completed(futures):
+            match = future.result()
+            if match:
+                    return match
+    return None
+
+
+def probe_working_reddit_node(nodes_file: str, concurrency: int,
+                          reddit_url: str = "https://www.reddit.com/register/") -> tuple[str, int] | None:
+    """Probe alive hub nodes against Reddit and return the first usable registration node."""
+    import json
+
+    try:
+        nodes = json.loads((ROOT / nodes_file).read_text()).get("nodes", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+
+    alive = [node for node in nodes if node.get("alive") and node.get("port")]
+
+    def one(node: dict) -> tuple[str, int] | None:
+        port = int(node["port"])
+        try:
+            result = subprocess.run(
+                ["curl", "-sSfL", "--max-time", "12",
+                 "--proxy", f"socks5h://127.0.0.1:{port}",
+                 reddit_url],
+                capture_output=True,
+                text=True,
+                timeout=16,
+            )
+            body = result.stdout or ""
+            if result.returncode == 0 and "reddit" in body.lower():
                 return str(node["key"]), port
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -121,6 +159,8 @@ def main() -> int:
                     help="Probe alive hub nodes for --exit-ip and print matching key/port, without starting browsers")
     ap.add_argument("--probe-concurrency", type=int, default=128,
                     help="Parallel curl probes while finding --exit-ip")
+    ap.add_argument("--auto-node", action="store_true",
+                    help="Probe Reddit through all alive hub nodes and use the first working node for every account")
     ap.add_argument("--log-dir", default="data/batch_register", help="Per-account log directory")
     ap.add_argument("--dry-run", action="store_true", help="Print commands without starting browsers")
     args = ap.parse_args()
@@ -130,6 +170,19 @@ def main() -> int:
     if args.probe_concurrency < 1:
         ap.error("--probe-concurrency must be at least 1")
     accounts = expand_accounts(args)
+
+    if getattr(args, "auto_node", False):
+        print(f"[batch] probing Reddit through alive hub nodes (concurrency={args.probe_concurrency})...")
+        found = probe_working_reddit_node(args.nodes_file, args.probe_concurrency)
+        if not found:
+            print("[batch] no alive hub node returned a usable reddit.com registration page; no browsers started")
+            return 2
+        key, port = found
+        args.node_port = port
+        args.exit_ip = ""
+        args.direct = False
+        args.proxy = ""
+        print(f"[batch] selected working node key={key} port={port}; all accounts will use this node")
 
     if getattr(args, "probe_ip", False):
         if not getattr(args, "exit_ip", ""):
