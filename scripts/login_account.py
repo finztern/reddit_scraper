@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from reddit import session_store as ss  # noqa: E402
 from reddit.accounts import AccountBook  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts"))
+import account_creds as ac  # noqa: E402
+import registration_hook as rh  # noqa: E402
 
 BASE = "https://www.reddit.com"
 MAIL = "https://mailgenerator.net"
@@ -89,11 +92,13 @@ def browse_home(page) -> None:
         pass
 
 
-def wait_session(ctx, page, timeout: float, stable: float) -> bool:
+def wait_session(ctx, page, timeout: float, stable: float, hook=None) -> bool:
     """True once logged in and on the main page for `stable` seconds in a row."""
     end, since, hinted = time.monotonic() + timeout, None, False
     while time.monotonic() < end:
         try:
+            if hook:
+                hook.tick(page)
             ok = has_session(ctx)
             if ok and not hinted:
                 hinted = True
@@ -124,7 +129,7 @@ def main() -> int:
     ap.add_argument("--data", default="data")
     ap.add_argument("--creds", default="config/accounts_creds.yaml")
     ap.add_argument("--register", action="store_true",
-                    help="open /register + mailgenerator.net tab: you create the account entirely by hand")
+                    help="generate credentials and automate the Reddit registration form; mail generator opens in a second tab")
     ap.add_argument("--nodes-file", default="hub/data/nodes.json",
                     help="xray-hub nodes.json: the account is bound to its own alive node and the browser uses that node")
     ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
@@ -133,8 +138,25 @@ def main() -> int:
     ap.add_argument("--stable", type=float, default=10.0, help="seconds on the main page before the session is taken")
     ap.add_argument("--no-check", action="store_true", help="skip the r/popular test after saving")
     a = ap.parse_args()
-    creds = {} if a.register else ss.load_creds(a.creds, a.account)
-    proxy = a.proxy or creds.get("proxy") or node_proxy(a)
+    creds = {}
+    hook = None
+    proxy = a.proxy or node_proxy(a)
+    if a.register:
+        creds, reused = ac.prepare(a.account, proxy or None)
+        ctx = rh.RegCtx(
+            account=a.account,
+            username=creds["username"],
+            password=creds["password"],
+            base_url=BASE,
+            proxy_url=proxy,
+            impersonate="chrome",
+        )
+        hook = rh.HookRunner(ctx)
+        print(f"[i] {a.account}: generated credentials "
+              f"{'reused' if reused else 'saved'}; username={creds['username']}")
+    else:
+        creds = ss.load_creds(a.creds, a.account)
+        proxy = a.proxy or creds.get("proxy") or proxy
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         kw = {"proxy": {"server": proxy}} if proxy else {}
@@ -148,18 +170,16 @@ def main() -> int:
                     page.goto(f"{BASE}/register", timeout=45000, wait_until="domcontentloaded")
                 except Exception as e:  # noqa: BLE001
                     print(f"[!] register page did not open ({type(e).__name__}): open reddit.com/register yourself")
-                try:
-                    ctx.new_page().goto(MAIL, timeout=30000, wait_until="domcontentloaded")
-                except Exception:  # noqa: BLE001
-                    pass  # the tab stays open, load it by hand
+                if hook:
+                    hook.page_ready(page)
                 page.bring_to_front()
-                print("register by hand in the window (nothing is filled for you); mailgenerator.net is in the second tab")
+                print("registration: credentials are filled automatically; use the window to solve captcha and confirm email")
             else:
                 prefill(page, creds)
         else:
             page.goto(BASE + "/", timeout=45000, wait_until="domcontentloaded")
         print("waiting: log in / register, finish onboarding, stay on the main page...")
-        if not wait_session(ctx, page, a.timeout, a.stable):
+        if not wait_session(ctx, page, a.timeout, a.stable, hook):
             print("not logged in (timeout or window closed), nothing saved")
             browser.close()
             return 1
@@ -167,6 +187,8 @@ def main() -> int:
         ss.atomic_write(ss.cookie_path(a.data, a.account), ss.only_reddit(ctx.cookies()))
         ss.atomic_write(sp, ctx.storage_state())
         name = logged_in(page)
+        if a.register and name:
+            ac.mark_logged_in(a.account, name)
         browser.close()
     print(f"ok: {a.account}{' (' + name + ')' if name else ''} saved to {ss.cookie_path(a.data, a.account)}")
     if not a.no_check:

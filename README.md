@@ -142,7 +142,7 @@ New cookie files are picked up within ~60 s without restart. An account is disab
 Playwright lives in a host venv (not in the image):
 ```
 python3 -m venv venv && venv/bin/pip install -r requirements-refresh.txt && venv/bin/playwright install chromium   # Fedora: no --with-deps (apt); see README
-venv/bin/python scripts/login_account.py account_1 --register   # new account, all steps by hand
+venv/bin/python scripts/login_account.py account_1 --register   # new account: credentials and form steps are automated
 cp config/accounts_creds.example.yaml config/accounts_creds.yaml # existing account: username/password autofilled (git-ignored)
 venv/bin/python scripts/login_account.py account_1              # you only do captcha/2FA
 venv/bin/python scripts/refresh_session.py account_1 account_2   # cron every few hours; exit 1 = logged out
@@ -152,5 +152,7 @@ venv/bin/python scripts/refresh_session.py account_1 account_2   # cron every fe
 Cookies: `data/cookies/` (0600), session: `data/storage_state/`.
 `login_account.py` waits until you are logged in and stay on the main page (`--stable` 10 s), scrolls the feed a few seconds, saves cookies,
 then runs `scripts/check_session.py` in the parser image (r/popular/comments with those cookies via the bound node; needs docker compose in the repo dir; `--no-check` skips).
-`--register` also opens mailgenerator.net in a second tab (nothing is read or filled there).
+`--register` generates and securely stores credentials in `credentials/<account>.json`, opens mailgenerator.net in a
+second tab, and automatically fills the Reddit email, username, password, birth date, and verification-code fields.
+Solve captcha/other prompts by hand; the six-digit email code is read and submitted automatically.
 Fedora: `sudo dnf install -y nss nspr atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib`.
