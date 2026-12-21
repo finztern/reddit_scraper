@@ -1,6 +1,7 @@
 import re
 
 import scripts.account_creds as ac
+import scripts.login_account as login
 
 
 def test_generated_credentials_and_persistent_reuse(tmp_path):
@@ -21,3 +22,34 @@ def test_password_contains_required_character_groups():
     assert re.search(r"[a-z]", password)
     assert re.search(r"[A-Z]", password)
     assert re.search(r"[0-9]", password)
+
+
+def test_open_reddit_from_search_follows_reddit_link():
+    class Link:
+        def get_attribute(self, name):
+            return "https://www.reddit.com/"
+
+        def click(self, timeout):
+            return None
+
+    class Links:
+        def count(self):
+            return 1
+
+        def nth(self, index):
+            return Link()
+
+    class Page:
+        def __init__(self):
+            self.url = ""
+
+        def goto(self, url, timeout, wait_until):
+            self.url = url
+
+        def locator(self, selector):
+            return Links()
+
+        def wait_for_load_state(self, state, timeout):
+            self.url = "https://www.reddit.com/"
+
+    assert login.open_reddit_from_search(Page()) is True

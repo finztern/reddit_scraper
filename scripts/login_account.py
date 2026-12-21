@@ -28,9 +28,12 @@ import account_creds as ac  # noqa: E402
 import registration_hook as rh  # noqa: E402
 
 BASE = "https://www.reddit.com"
-MAIL = "https://mailgenerator.net"
 USER_SEL = 'input[name="username"], #login-username'
 PASS_SEL = 'input[name="password"], #login-password'
+SEARCH_ENGINES = (
+    "https://duckduckgo.com/?q=reddit",
+    "https://www.google.com/search?q=reddit",
+)
 
 
 def logged_in(page) -> str:
@@ -60,6 +63,30 @@ def prefill(page, creds: dict) -> None:
         page.keyboard.press("Enter")
     except Exception as e:  # noqa: BLE001
         print(f"[!] autofill failed ({type(e).__name__}): finish the login in the window yourself")
+
+
+def open_reddit_from_search(page) -> bool:
+    """Search for Reddit and follow the first reddit.com result. Falls back to the home page."""
+    for url in SEARCH_ENGINES:
+        try:
+            page.goto(url, timeout=45000, wait_until="domcontentloaded")
+            links = page.locator('a[href*="reddit.com"]')
+            for i in range(min(links.count(), 20)):
+                link = links.nth(i)
+                href = link.get_attribute("href") or ""
+                if "reddit.com" in href:
+                    link.click(timeout=5000)
+                    page.wait_for_load_state("domcontentloaded", timeout=45000)
+                    if "reddit.com" in (page.url or ""):
+                        return True
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        page.goto(BASE + "/", timeout=45000, wait_until="domcontentloaded")
+    except Exception as e:  # noqa: BLE001
+        print(f"[!] Reddit did not open ({type(e).__name__}): open reddit.com yourself")
+        return False
+    return "reddit.com" in (page.url or "")
 
 
 def node_proxy(a) -> str:
@@ -130,6 +157,8 @@ def main() -> int:
     ap.add_argument("--creds", default="config/accounts_creds.yaml")
     ap.add_argument("--register", action="store_true",
                     help="generate credentials and automate the Reddit registration form; mail generator opens in a second tab")
+    ap.add_argument("--search", action="store_true",
+                    help="with --register, search for Reddit and open the reddit.com link before registration")
     ap.add_argument("--nodes-file", default="hub/data/nodes.json",
                     help="xray-hub nodes.json: the account is bound to its own alive node and the browser uses that node")
     ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
@@ -166,10 +195,12 @@ def main() -> int:
         page = ctx.new_page()
         if not has_session(ctx):
             if a.register:
-                try:
-                    page.goto(f"{BASE}/register", timeout=45000, wait_until="domcontentloaded")
-                except Exception as e:  # noqa: BLE001
-                    print(f"[!] register page did not open ({type(e).__name__}): open reddit.com/register yourself")
+                opened = open_reddit_from_search(page) if a.search else False
+                if not opened:
+                    try:
+                        page.goto(BASE + "/", timeout=45000, wait_until="domcontentloaded")
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[!] Reddit did not open ({type(e).__name__}): open reddit.com yourself")
                 if hook:
                     hook.page_ready(page)
                 page.bring_to_front()
