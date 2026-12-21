@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGIN = ROOT / "scripts" / "login_account.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+import login_account as login  # noqa: E402
 
 
 def expand_accounts(args: argparse.Namespace) -> list[str]:
@@ -50,6 +52,7 @@ def run_one(account: str, args: argparse.Namespace) -> tuple[str, int]:
     log_path = log_dir / f"{account}.log"
     with log_path.open("ab", buffering=0) as log:
         log.write(f"\n===== {account} =====\n".encode())
+        log.write(("command: " + " ".join(cmd) + "\n").encode())
         try:
             result = subprocess.run(
                 cmd,
@@ -75,7 +78,7 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=1800, help="Seconds for each registration attempt")
     ap.add_argument("--direct", action="store_true", help="Bypass VPN nodes")
     ap.add_argument("--headless", action="store_true", help="Run browsers headless (manual captcha will not be visible)")
-    ap.add_argument("--nodes-file", default="", help="Optional hub nodes.json path")
+    ap.add_argument("--nodes-file", default="hub/data/nodes.json", help="Hub nodes.json path")
     ap.add_argument("--proxy", default="", help="Optional proxy for every browser")
     ap.add_argument("--exit-ip", default="", help="Route every browser through the hub node with this exit IP")
     ap.add_argument("--node-port", type=int, default=0, help="Route every browser through this hub SOCKS port")
@@ -86,6 +89,17 @@ def main() -> int:
     if args.concurrency < 1:
         ap.error("--concurrency must be at least 1")
     accounts = expand_accounts(args)
+
+    if getattr(args, "exit_ip", "") and not getattr(args, "node_port", 0):
+        requested_ip = args.exit_ip
+        found = login.find_exit_ip_node(str(ROOT / args.nodes_file), requested_ip) if args.nodes_file else None
+        if found:
+            _, args.node_port = found
+            args.exit_ip = ""
+            print(f"[batch] exact exit {requested_ip} resolved to local SOCKS port {args.node_port}")
+        else:
+            print(f"[batch] no alive hub node exits through {args.exit_ip}; no browsers started")
+            return 2
 
     if args.dry_run:
         for account in accounts:

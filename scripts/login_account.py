@@ -90,11 +90,18 @@ def open_reddit_from_search(page) -> bool:
     return "reddit.com" in (page.url or "")
 
 
+_EXIT_NODE_CACHE: dict[tuple[str, str], tuple[str, int] | None] = {}
+
+
 def find_exit_ip_node(nodes_file: str, exit_ip: str) -> tuple[str, int] | None:
     """Find a hub SOCKS port whose external address equals exit_ip."""
+    cache_key = (str(Path(nodes_file).resolve()), exit_ip)
+    if cache_key in _EXIT_NODE_CACHE:
+        return _EXIT_NODE_CACHE[cache_key]
     try:
         nodes = json.loads(Path(nodes_file).read_text()).get("nodes", [])
     except (OSError, ValueError, AttributeError):
+        _EXIT_NODE_CACHE[cache_key] = None
         return None
     for node in sorted(nodes, key=lambda n: n.get("latency_ms") or 1e9):
         if not node.get("alive"):
@@ -112,9 +119,12 @@ def find_exit_ip_node(nodes_file: str, exit_ip: str) -> tuple[str, int] | None:
                 timeout=12,
             )
             if result.returncode == 0 and result.stdout.strip() == exit_ip:
-                return str(node["key"]), int(port)
+                hit = (str(node["key"]), int(port))
+                _EXIT_NODE_CACHE[cache_key] = hit
+                return hit
         except (OSError, subprocess.TimeoutExpired):
             continue
+    _EXIT_NODE_CACHE[cache_key] = None
     return None
 
 
