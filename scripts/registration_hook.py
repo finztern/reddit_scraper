@@ -113,6 +113,7 @@ EMAIL_ERROR_BANNER = ('auth-flow-modal[slot="register_email"] :is(rpl-info-banne
 SEND_ERROR_RE = re.compile(r"Verifizierungscode|verification code|код подтверждения|schiefgelaufen|went wrong|"
                            r"что-то пошло не так", re.I)
 EMAIL_MAX_TRIES = 3               # попыток отправить код (первая + повторы), потом смена ноды и профиля
+EMAIL_INPUT_WAIT_S = 3.0          # дать React-форме обработать ввод перед нажатием кнопки
 STUCK_S = 15.0                    # форма почты не сменилась на «код» за столько секунд после клика = неудача
 ERROR_WAIT_S = 6.0                # через сколько секунд после «Продолжить» ошибку считаем ответом на ЭТУ попытку
 AGE_INPUTS = {k: f'faceplate-text-input[name="{k}"] input' for k in ("day", "month", "year")}
@@ -204,6 +205,16 @@ def _fill_empty(loc, value: str) -> None:
         loc.fill(value)
 
 
+def _fill_exact(loc, value: str) -> None:
+    """Replace the whole email field; stale/browser-autofill values must not remain."""
+    try:
+        if loc.input_value() != value:
+            loc.fill(value)
+            loc.press("Tab")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _click_once(page, ctx: RegCtx, key: str, sel: str) -> bool:
     """Нажимает кнопку, если она видна и активна; повтор не чаще раза в CLICK_RETRY_S (кнопка может ждать капчу)."""
     btn = _shown(page, sel)
@@ -232,9 +243,14 @@ def send_error_visible(page) -> bool:
 def email_step(page, ctx: RegCtx, email_input) -> str:
     """Почта -> «Продолжить». Если Reddit ответил ошибкой отправки кода — повтор через пару секунд; после
     EMAIL_MAX_TRIES неудач ставит ctx.state["replace_identity"] (хаб меняет ноду и профиль и начинает заново)."""
-    _fill_empty(email_input, ctx.state["email"])
+    if ctx.state.get("email_manual_needed"):
+        return "email_manual"
+    _fill_exact(email_input, ctx.state["email"])
     t = _now()
     last = ctx.state.get("email_click_at")
+    filled_at = ctx.state.setdefault("email_filled_at", t)
+    if t - filled_at < EMAIL_INPUT_WAIT_S:
+        return "email"
     # неудача = ошибка на экране через ERROR_WAIT_S ИЛИ форма почты всё ещё на месте через STUCK_S после клика
     # (на случай, если текст/баннер ошибки не распознан: код приходит за секунды, шаг сменяется на «код»)
     failed = last is not None and (t - last >= STUCK_S or (t - last >= ERROR_WAIT_S and send_error_visible(page)))
@@ -242,8 +258,10 @@ def email_step(page, ctx: RegCtx, email_input) -> str:
         ctx.state["email_fails"] = ctx.state.get("email_fails", 0) + 1
         n = ctx.state["email_fails"]
         if n >= EMAIL_MAX_TRIES:
-            ctx.state["replace_identity"] = "reddit не отправляет код (ошибка после %d попыток)" % n
-            ctx.log(f"[{ctx.account}] код не отправлен {n} раз подряд — меняю ноду и профиль")
+            ctx.state["email_manual_needed"] = True
+            ctx.dump(page, "email-send-error")
+            ctx.log(f"[{ctx.account}] Reddit отклонил отправку кода после {n} попыток")
+            ctx.log(f"[{ctx.account}] Проверьте почту и нажмите «Продолжить» вручную; автоматические повторы остановлены")
             return "email_failed"
         ctx.log(f"[{ctx.account}] код не отправлен (попытка {n} из {EMAIL_MAX_TRIES}) — пробую ещё раз")
         ctx.state.setdefault("clicked", {}).pop("email", None)       # разрешить немедленный повтор

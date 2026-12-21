@@ -53,3 +53,8 @@ def test_open_reddit_from_search_follows_reddit_link():
             self.url = "https://www.reddit.com/"
 
     assert login.open_reddit_from_search(Page()) is True
+
+
+def test_registration_send_error_is_recognized():
+    assert login.rh.SEND_ERROR_RE.search("Something went wrong sending verification code")
+    assert login.rh.SEND_ERROR_RE.search("Beim Senden des Verifizierungscodes ist etwas schiefgelaufen")
