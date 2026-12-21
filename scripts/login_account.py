@@ -162,6 +162,8 @@ def main() -> int:
     ap.add_argument("--nodes-file", default="hub/data/nodes.json",
                     help="xray-hub nodes.json: the account is bound to its own alive node and the browser uses that node")
     ap.add_argument("--proxy", default="", help="explicit browser proxy (overrides the node binding)")
+    ap.add_argument("--direct", action="store_true",
+                    help="open browser directly through the host, bypassing the bound VPN node")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--timeout", type=float, default=1800.0)
     ap.add_argument("--stable", type=float, default=10.0, help="seconds on the main page before the session is taken")
@@ -169,7 +171,9 @@ def main() -> int:
     a = ap.parse_args()
     creds = {}
     hook = None
-    proxy = a.proxy or node_proxy(a)
+    proxy = "" if a.direct else (a.proxy or node_proxy(a))
+    if a.direct:
+        print(f"[i] {a.account}: direct host mode (VPN node bypassed)")
     if a.register:
         creds, reused = ac.prepare(a.account, proxy or None)
         ctx = rh.RegCtx(
